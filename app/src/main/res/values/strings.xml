@@ -297,6 +297,23 @@
     <string name="pikpak_action_copy_download">Salin link download</string>
     <string name="pikpak_action_download">Download ke perangkat</string>
     <string name="toast_pikpak_download_started">Download \"%1$s\" dimulai.</string>
+    <string name="pikpak_cd_view_grid">Tampilan Grid</string>
+    <string name="pikpak_cd_view_list">Tampilan List</string>
+    <string name="pikpak_cd_more">Menu aksi</string>
+    <string name="pikpak_item_count_more">%1$d+ item</string>
+    <plurals name="pikpak_item_count">
+        <item quantity="other">%1$d item</item>
+    </plurals>
+    <string name="pikpak_action_open_folder">Buka folder</string>
+    <string name="pikpak_action_search_sub">Cari / terjemahkan subtitle</string>
+    <string name="pikpak_action_pin">Pin sebagai folder tujuan</string>
+    <string name="pikpak_action_rename">Ubah nama</string>
+    <string name="pikpak_rename_label">Nama baru</string>
+    <string name="pikpak_action_delete">Hapus (pindah ke Trash)</string>
+    <string name="pikpak_delete_title">Pindahkan ke Trash?</string>
+    <string name="pikpak_delete_message">\"%1$s\" akan dipindahkan ke Trash PikPak dan masih bisa dipulihkan dari sana.</string>
+    <string name="toast_pikpak_renamed">Nama diubah menjadi \"%1$s\".</string>
+    <string name="toast_pikpak_trashed">\"%1$s\" dipindahkan ke Trash.</string>
 
     <!-- Browser Screen -->
     <string name="browser_url_placeholder">Cari film di Google atau ketik URL…</string>

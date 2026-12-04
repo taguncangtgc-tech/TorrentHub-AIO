@@ -32,7 +32,7 @@ Tidak ada tes otomatis; verifikasi = kompilasi + uji manual di perangkat.
 | Kotlin + plugin Compose | 2.0.21 |
 | `namespace` / `applicationId` | `com.torrenthub.aio` |
 | `compileSdk` / `targetSdk` / `minSdk` | 35 / 35 / 26 |
-| `versionName` / `versionCode` | 1.5.1 / 8 |
+| `versionName` / `versionCode` | 1.5.2 / 9 |
 | JVM target | 17 |
 | Release | R8 minify + shrink resources; signing dari `keystore.properties`, jatuh ke debug key bila tidak ada |
 | `gradle.properties` | `-Xmx2560m`, AndroidX, `nonTransitiveRClass` |
@@ -69,7 +69,7 @@ Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-
 | 2 | 4 | `BrowserScreen` (multi-tab) | `BrowserScreen.kt` (WebView per tab), `BrowserTabs.kt` (state), `BrowserTabsUi.kt` |
 | 3 | 1 | `SubtitleScreen` | `SubtitleScreen.kt` |
 | 4 | 2 | `GeminiScreen` | `GeminiScreen.kt` |
-| 5 | 3 | `PikPakScreen` (akun) + `PikPakTasksSection` (kirim magnet, pantau tugas) + `PikPakFileBrowser` (browser My Drive) | `PikPakScreen.kt`, `PikPakTasksSection.kt`, `PikPakFileBrowser.kt` |
+| 5 | 3 | `PikPakScreen` (akun) + `PikPakTasksSection` (kirim magnet, pantau tugas) + `PikPakFileBrowser` (browser My Drive, Grid/List) | `PikPakScreen.kt`, `PikPakTasksSection.kt`, `PikPakFileBrowser.kt`, `PikPakDriveCards.kt` |
 
 Browser multi-tab: `AppViewModel.browserTabs` menyimpan daftar tab beserta `BrowserWebViewHolder` (cache WebView, dibungkus `MutableContextWrapper`). `webView.destroy()` dipanggil saat tab ditutup; saat shell dilepas WebView hanya dipisahkan dari Activity.
 
@@ -100,6 +100,7 @@ Host: API drive `https://api-drive.mypikpak.com` (`PikPakCredentials.apiOrigin`)
 
 Header: `Authorization: Bearer …`, `x-client-id`, `x-device-id`, `x-captcha-token`.
 
+- Item daftar memetakan `thumbnail_link`, `icon_link`, dan durasi (`params.duration`, `video_media_metadata.duration`, `medias[].video.duration`). Sampul dan jumlah item folder diambil malas lewat `peekFolder` (`AppViewModel.pikpakFolderPreviews`), tanpa refresh token.
 - Link streaming: `medias[].link.url`. Link unduhan: `web_content_link`, cadangan `links["application/octet-stream"].url`.
 - WhatsLink (`GET whatslink.info/api/v1/link?url=`) hanya memberi `name`, `file_type`, `size`, `count`, `screenshots[]`, tanpa daftar nama file; kegagalan ditandai field `error`.
 - `captcha_token` terikat pada satu aksi. Bila Shield meminta verifikasi manual, jangan diakali.

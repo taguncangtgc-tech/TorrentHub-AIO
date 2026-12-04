@@ -518,7 +518,7 @@ object UserscriptManager {
 
                     const GM_info = {
                         scriptHandler: 'TorrentHub Tampermonkey',
-                        version: '1.5.1',
+                        version: '1.5.2',
                         script: meta
                     };
 

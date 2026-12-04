@@ -36,6 +36,7 @@ import com.torrenthub.aio.model.GeminiJob
 import com.torrenthub.aio.model.PikPakCredentials
 import com.torrenthub.aio.model.PikPakDriveItem
 import com.torrenthub.aio.model.PikPakFolder
+import com.torrenthub.aio.model.PikPakFolderPreview
 import com.torrenthub.aio.model.PikPakTaskInfo
 import com.torrenthub.aio.model.PillState
 import com.torrenthub.aio.model.QuickStreamStage
@@ -71,12 +72,17 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import java.util.UUID
+
+private const val PREVIEW_TTL_MS = 30 * 60 * 1000L
+private const val PREVIEW_RETRY_MS = 60 * 1000L
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -470,6 +476,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var pikpakSortMode by mutableStateOf("name")
     var pikpakNameFilter by mutableStateOf("")
+    var pikpakGridView by mutableStateOf(true)
+    val pikpakFolderPreviews = mutableStateMapOf<String, PikPakFolderPreview>()
+    private val pikpakPreviewGate = Semaphore(3)
     private var pikpakDirJob: Job? = null
     private var pikpakDirGeneration = 0
     private var pikpakLoadedFolderId: String? = null
@@ -1405,6 +1414,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pikpakTasksError = null
         resetPikPakDirectoryState()
         pikpakBrowserStack.clear()
+        pikpakFolderPreviews.clear()
         emitToast(str(R.string.toast_pikpak_logged_out))
     }
 
@@ -1520,6 +1530,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             pikpakNameFilter = ""
             pikpakLoadedFolderId = parentId
         } else {
+            // Muat ulang folder yang sama: isi subfolder mungkin berubah
+            pikpakFolderPreviews.clear()
             pikpakDirGeneration++
             pikpakDirJob?.cancel()
             isLoadingMorePikPak = false
@@ -1577,6 +1589,96 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (depth < 0 || depth >= pikpakBrowserStack.size) return
         while (pikpakBrowserStack.size > depth) pikpakBrowserStack.removeAt(pikpakBrowserStack.lastIndex)
         loadPikPakDirectory(currentPikPakFolderId)
+    }
+
+    /**
+     * Sampul dan jumlah item sebuah folder, dipanggil kartu yang sedang terlihat. Pembatalan
+     * (kartu tergulung keluar) sekaligus mengeluarkannya dari antrean.
+     */
+    suspend fun loadPikPakFolderPreview(folderId: String) {
+        fun isFresh(): Boolean {
+            val cached = pikpakFolderPreviews[folderId] ?: return false
+            val ttl = if (cached.itemCount < 0) PREVIEW_RETRY_MS else PREVIEW_TTL_MS
+            return System.currentTimeMillis() - cached.fetchedAtMs < ttl
+        }
+        if (isFresh()) return
+        pikpakPreviewGate.withPermit {
+            if (isFresh() || !pikpakCreds.isLoggedIn) return
+            val preview = try {
+                val page = PikPakClient.peekFolder(folderId, pikpakCreds)
+                val cover = page.items.firstOrNull { (it.isVideo || it.isImage) && it.thumbnailUrl.isNotBlank() }
+                PikPakFolderPreview(
+                    coverUrl = cover?.thumbnailUrl.orEmpty(),
+                    itemCount = page.items.size,
+                    hasMore = page.nextPageToken.isNotBlank(),
+                    fetchedAtMs = System.currentTimeMillis()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                PikPakFolderPreview("", -1, false, System.currentTimeMillis())
+            }
+            if (pikpakCreds.isLoggedIn) pikpakFolderPreviews[folderId] = preview
+        }
+    }
+
+    fun renamePikPakItem(item: PikPakDriveItem, newName: String) {
+        val name = newName.trim()
+        if (name.isEmpty() || name == item.name) return
+        viewModelScope.launch {
+            busyPikPakItemId = item.id
+            try {
+                PikPakClient.renameFile(item.id, name, pikpakCreds, ::applyPikPakSession)
+                val index = pikpakDirItems.indexOfFirst { it.id == item.id }
+                if (index >= 0) pikpakDirItems[index] = pikpakDirItems[index].copy(name = name)
+                val stackIndex = pikpakBrowserStack.indexOfFirst { it.first == item.id }
+                if (stackIndex >= 0) pikpakBrowserStack[stackIndex] = item.id to name
+                if (pikpakCreds.targetFolderId == item.id) savePikPakCreds(pikpakCreds.copy(targetFolderName = name))
+                emitToast(str(R.string.toast_pikpak_renamed, name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emitToast("❌ ${e.message}")
+            } finally {
+                if (busyPikPakItemId == item.id) busyPikPakItemId = null
+            }
+        }
+    }
+
+    /** Pindah ke Trash PikPak (masih bisa dipulihkan). */
+    fun trashPikPakItem(item: PikPakDriveItem) {
+        val parentId = currentPikPakFolderId
+        viewModelScope.launch {
+            busyPikPakItemId = item.id
+            try {
+                PikPakClient.trashFiles(listOf(item.id), pikpakCreds, ::applyPikPakSession)
+                pikpakDirItems.removeAll { it.id == item.id }
+                pikpakFolderPreviews.remove(item.id)
+                pikpakFolderPreviews.remove(parentId)
+                if (pikpakCreds.targetFolderId == item.id) {
+                    savePikPakCreds(pikpakCreds.copy(targetFolderId = "", targetFolderName = "Cloud Download (Default)"))
+                }
+                emitToast(str(R.string.toast_pikpak_trashed, item.name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emitToast("❌ ${e.message}")
+            } finally {
+                if (busyPikPakItemId == item.id) busyPikPakItemId = null
+            }
+        }
+    }
+
+    fun setPikPakFolderAsTarget(folder: PikPakDriveItem) {
+        if (!folder.isFolder) return
+        savePikPakCreds(pikpakCreds.copy(targetFolderId = folder.id, targetFolderName = folder.name))
+        emitToast(str(R.string.toast_pikpak_folder_set, folder.name))
+    }
+
+    /** AI Hub untuk satu folder. Saat Hub sedang bekerja, folder aktifnya tidak diganti. */
+    fun openPikPakAiHubFor(folder: PikPakDriveItem) {
+        if (pikpakAiHub.busy) pikpakAiHub.visible = true
+        else pikpakAiHub.open(folder.id, folder.name)
     }
 
     suspend fun fetchPikPakDownloadLinkSuspend(item: PikPakDriveItem): String {

@@ -159,7 +159,10 @@ data class PikPakDriveItem(
     val mimeType: String = "",
     val modifiedTime: String = "",
     val thumbnailUrl: String = "",
-    val durationSec: Long = 0L
+    val durationSec: Long = 0L,
+    val iconUrl: String = "",
+    /** `modified_time` lengkap (ISO-8601); [modifiedTime] hanya tanggalnya. */
+    val modifiedAt: String = ""
 ) {
     val isFolder: Boolean get() = kind == "drive#folder"
     val isVideo: Boolean
@@ -169,7 +172,20 @@ data class PikPakDriveItem(
             )
     val isSubtitle: Boolean
         get() = !isFolder && Regex("\\.(srt|vtt|ass|ssa)$", RegexOption.IGNORE_CASE).containsMatchIn(name)
+    val isImage: Boolean
+        get() = !isFolder && (
+            mimeType.startsWith("image/", ignoreCase = true) ||
+                Regex("\\.(jpe?g|png|gif|webp|bmp|heic)$", RegexOption.IGNORE_CASE).containsMatchIn(name)
+            )
 }
+
+/** Ringkasan isi folder untuk kartu grid. [itemCount] -1 = gagal diambil. */
+data class PikPakFolderPreview(
+    val coverUrl: String,
+    val itemCount: Int,
+    val hasMore: Boolean,
+    val fetchedAtMs: Long
+)
 
 /** Satu pilihan kualitas stream dari `medias` (atau file asli) sebuah video PikPak. */
 data class StreamQuality(

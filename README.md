@@ -1,7 +1,7 @@
-# 🧲 TorrentHub AIO v1.5.1
+# 🧲 TorrentHub AIO v1.5.2
 
 ![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026--35)-3DDC84?logo=android&logoColor=white)
-![Version](https://img.shields.io/badge/Release-v1.5.1-2563EB)
+![Version](https://img.shields.io/badge/Release-v1.5.2-2563EB)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21%20%2B%20Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
 ![UI Language](https://img.shields.io/badge/UI-Indonesia%20%7C%20English-0D9488)
 
@@ -9,7 +9,15 @@
 
 ---
 
-## ✨ Yang Baru di v1.5.1
+## ✨ Yang Baru di v1.5.2
+
+- **🔲 Tampilan Grid PikPak:** Browser *My Drive* kini berupa grid ala aplikasi resmi PikPak (2 kolom di ponsel, 3 atau lebih di tablet), dengan tombol ganti *Grid / List*.
+- **📁 Sampul Folder:** Folder kuning dengan pratinjau media pertama di dalamnya, lengkap dengan jumlah item dan tanggal. Kartu video menampilkan thumbnail 16:9 dan durasi.
+- **⋮ Menu Aksi per Item:** Putar, AI Hub, cari/terjemahkan subtitle, salin link, unduh, pin folder tujuan, ubah nama, dan hapus (pindah ke Trash).
+
+---
+
+## 📦 Yang Baru di v1.5.1
 
 - **🗂️ Browser Multi-Tab:** Daftar tab (tab baru, tutup per tab, tutup semua) dan deretan tab di layar lebar. Halaman tidak dimuat ulang saat berpindah tab atau menu. Tautan `target="_blank"` dan `window.open()` terbuka di tab baru, dan tekan lama pada tautan menampilkan *Buka di tab baru* / *Salin URL*.
 - **🌏 Bahasa Output AI Hub:** Judul, terjemahan nama lama, folder kategori, dan alasan duplikat mengikuti bahasa aplikasi, atau dipilih lewat *Bahasa output* (Otomatis / English / Indonesia). Pada mode *Kustom*, instruksi Anda menjadi prioritas utama.
@@ -80,9 +88,9 @@
 
 ## 📲 Instalasi
 
-1. Unduh file [**`TorrentHub-AIO-v1.5.1.apk`**](TorrentHub-AIO-v1.5.1.apk) dari root repositori ini (rilis lain ada di halaman [**Releases**](https://github.com/taguncangtgc-tech/TorrentHub-AIO/releases)).
+1. Unduh file [**`TorrentHub-AIO-v1.5.2.apk`**](TorrentHub-AIO-v1.5.2.apk) dari root repositori ini (rilis lain ada di halaman [**Releases**](https://github.com/taguncangtgc-tech/TorrentHub-AIO/releases)).
 2. Buka file APK di perangkat Android (**Android 8.0 / API 26** ke atas) dan izinkan pemasangan dari sumber tepercaya jika diminta.
-3. *(Catatan Pembaruan)*: Rilis `v1.5.1` dioptimalkan menggunakan R8 dan ditandatangani dengan sertifikat rilis yang sama dengan `v1.4.0` dan `v1.5.0`. Jika perangkat Anda sebelumnya memasang versi pengembangan awal (`v1.0`–`v1.2.1`) yang ditandatangani dengan kunci debug, cadangkan pengaturan Anda terlebih dahulu atau copot versi lama sebelum memasang `v1.5.1`.
+3. *(Catatan Pembaruan)*: Rilis `v1.5.2` dioptimalkan menggunakan R8 dan ditandatangani dengan sertifikat rilis yang sama dengan `v1.4.0`, `v1.5.0`, dan `v1.5.1`. Jika perangkat Anda sebelumnya memasang versi pengembangan awal (`v1.0`–`v1.2.1`) yang ditandatangani dengan kunci debug, cadangkan pengaturan Anda terlebih dahulu atau copot versi lama sebelum memasang `v1.5.2`.
 
 ---
 
@@ -107,6 +115,7 @@ gradle assembleRelease
 
 ## 📝 Riwayat Versi Singkat
 
+- **v1.5.2** — Tampilan Grid/List browser file PikPak, sampul folder, serta menu aksi per item (termasuk ubah nama dan pindah ke Trash).
 - **v1.5.1** — Browser multi-tab, bahasa output AI Hub mengikuti bahasa aplikasi, dan perbaikan teks AI Hub.
 - **v1.5.0** — Browser file PikPak native, pemutar video internal Media3, tugas Cloud (kirim magnet & pantau), dan AI Hub PikPak (Smart Renamer, Auto-Organize, Cek Duplikat).
 - **v1.4.0** — Pembaruan besar ekosistem: UI 2 Bahasa (ID/EN) & 17 bahasa target subtitle, tema Light/Dark/AMOLED, Stream Magnet & Quick Stream PikPak, Multi-Sumber Subtitle + Editor UTF-8/Delay + Auto-Pairing SAF, Multi-API Penerjemah (Google Translate Gratis, Gemini, DeepL, OpenAI), Ad-Blocker Browser, Download Manager Internal, Custom Tracker List & Magnet Builder, RSS Monitor, DNS-over-HTTPS (Cloudflare/Google/Quad9), App Lock PIN/Biometrik & Mode Samaran, Backup/Restore JSON, serta Manajemen Cache & optimasi rilis R8.

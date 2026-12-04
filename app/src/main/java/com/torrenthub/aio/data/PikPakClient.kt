@@ -538,14 +538,41 @@ object PikPakClient {
                     mimeType = f.optString("mime_type"),
                     modifiedTime = f.optString("modified_time").take(10),
                     thumbnailUrl = f.optString("thumbnail_link").takeIf { it.startsWith("http") }.orEmpty(),
-                    durationSec = f.optJSONObject("params")?.optString("duration")
-                        ?.toDoubleOrNull()?.toLong()?.takeIf { it > 0L }
-                        ?: f.optJSONArray("medias")?.optJSONObject(0)?.optJSONObject("video")
-                            ?.optDouble("duration", 0.0)?.toLong() ?: 0L
+                    durationSec = parseDurationSec(f),
+                    iconUrl = f.optString("icon_link").takeIf { it.startsWith("http") }.orEmpty(),
+                    modifiedAt = f.optString("modified_time")
                 )
             )
         }
         return out
+    }
+
+    /** Durasi video dalam detik dari `params`, `video_media_metadata`, atau `medias`; 0 bila tidak ada. */
+    private fun parseDurationSec(f: JSONObject): Long {
+        fun JSONObject?.duration(): Long? =
+            this?.optString("duration")?.toDoubleOrNull()?.toLong()?.takeIf { it > 0L }
+
+        f.optJSONObject("params").duration()?.let { return it }
+        f.optJSONObject("video_media_metadata").duration()?.let { return it }
+        val medias = f.optJSONArray("medias") ?: return 0L
+        for (i in 0 until medias.length()) {
+            medias.optJSONObject(i)?.optJSONObject("video").duration()?.let { return it }
+        }
+        return 0L
+    }
+
+    /**
+     * Satu halaman isi folder untuk sampul dan jumlah item. Sengaja tanpa refresh token atau
+     * captcha: banyak folder diperiksa paralel, dan refresh token PikPak tidak aman dipakai ganda.
+     */
+    suspend fun peekFolder(folderId: String, creds: PikPakCredentials): DirectoryPage {
+        val filters = JSONObject()
+            .put("trashed", JSONObject().put("eq", false))
+            .toString()
+        val url = "${creds.apiOrigin}/drive/v1/files?parent_id=${Formatters.urlEncode(folderId)}" +
+            "&limit=100&thumbnail_size=SIZE_MEDIUM&filters=${Formatters.urlEncode(filters)}"
+        val root = JSONObject(HttpClient.getString(url, headers = buildHeaders(creds)))
+        return DirectoryPage(parseDriveItems(root), root.optString("next_page_token").trim())
     }
 
     data class DirectoryPage(val items: List<PikPakDriveItem>, val nextPageToken: String)
@@ -559,7 +586,7 @@ object PikPakClient {
         pageToken: String,
         creds: PikPakCredentials,
         onCredsChanged: (PikPakCredentials) -> Unit,
-        thumbnailSize: String = "SIZE_SMALL"
+        thumbnailSize: String = "SIZE_MEDIUM"
     ): DirectoryPage {
         val filters = JSONObject()
             .put("trashed", JSONObject().put("eq", false))

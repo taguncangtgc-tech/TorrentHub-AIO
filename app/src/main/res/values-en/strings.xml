@@ -297,6 +297,24 @@
     <string name="pikpak_action_copy_download">Copy download link</string>
     <string name="pikpak_action_download">Download to device</string>
     <string name="toast_pikpak_download_started">Download \"%1$s\" started.</string>
+    <string name="pikpak_cd_view_grid">Grid view</string>
+    <string name="pikpak_cd_view_list">List view</string>
+    <string name="pikpak_cd_more">Action menu</string>
+    <string name="pikpak_item_count_more">%1$d+ items</string>
+    <plurals name="pikpak_item_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="pikpak_action_open_folder">Open folder</string>
+    <string name="pikpak_action_search_sub">Find / translate subtitle</string>
+    <string name="pikpak_action_pin">Pin as target folder</string>
+    <string name="pikpak_action_rename">Rename</string>
+    <string name="pikpak_rename_label">New name</string>
+    <string name="pikpak_action_delete">Delete (move to Trash)</string>
+    <string name="pikpak_delete_title">Move to Trash?</string>
+    <string name="pikpak_delete_message">\"%1$s\" will be moved to the PikPak Trash and can still be restored from there.</string>
+    <string name="toast_pikpak_renamed">Renamed to \"%1$s\".</string>
+    <string name="toast_pikpak_trashed">\"%1$s\" moved to Trash.</string>
 
     <!-- Browser Screen -->
     <string name="browser_url_placeholder">Search movies on Google or enter URL…</string>

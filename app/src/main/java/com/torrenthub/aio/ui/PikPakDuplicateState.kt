@@ -441,11 +441,13 @@ class PikPakDuplicateState(private val hub: PikPakAiHub, context: Context) {
             targets.forEach {
                 payload.put(JSONObject().put("id", it.id).put("name", it.name).put("sizeBytes", it.size).put("sizeText", Formatters.formatBytes(it.size)))
             }
-            val system = "Kamu adalah pendeteksi file video duplikat cerdas.\n" +
-                "Analisis daftar file berikut dan temukan file-file yang sebenarnya adalah video/judul yang SAMA meskipun berbeda tag rilis, resolusi (4K/1080p/720p), tag subtitle (-C/-UC), atau format penamaan.\n" +
-                "JANGAN mengelompokkan file yang berbeda kode atau berbeda episode (Part 1 vs Part 2 bukan duplikat).\n" +
-                "Untuk tiap grup duplikat, tentukan recommendedKeepId (file kualitas terbaik / ber-subtitle / ukuran lebih baik).\n" +
-                "Kembalikan HANYA JSON objek: {\"duplicates\":[{\"groupName\":\"Kode atau Judul\",\"reason\":\"Mengapa dianggap duplikat\",\"recommendedKeepId\":\"id_terbaik\",\"fileIds\":[\"id1\",\"id2\"]}]}"
+            val language = hub.outputLanguage.promptName
+            val system = "You are a smart duplicate video detector.\n" +
+                "Analyze the file list and find files that are really the SAME video/title despite different release tags, resolution (4K/1080p/720p), subtitle tags (-C/-UC) or naming formats.\n" +
+                "Do NOT group files with different codes or different episodes (Part 1 and Part 2 are not duplicates).\n" +
+                "For every duplicate group choose recommendedKeepId (best quality / has subtitles / better size).\n" +
+                "Write groupName (when it is a title rather than a code) and reason in $language.\n" +
+                "Return ONLY a JSON object: {\"duplicates\":[{\"groupName\":\"code or title\",\"reason\":\"why these are duplicates\",\"recommendedKeepId\":\"best_id\",\"fileIds\":[\"id1\",\"id2\"]}]}"
             hub.report(R.string.aihub_dup_ai_asking, targets.size)
             val answer = AiChatClient.parseObjectList(
                 AiChatClient.complete(cfg, system, payload.toString(), jsonMode = true, temperature = 0.15),

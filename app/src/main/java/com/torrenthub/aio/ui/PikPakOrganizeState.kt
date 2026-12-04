@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.torrenthub.aio.R
 import com.torrenthub.aio.data.AiChatClient
 import com.torrenthub.aio.model.PikPakDriveItem
+import com.torrenthub.aio.util.AiOutputLanguage
 import com.torrenthub.aio.util.Formatters
 import com.torrenthub.aio.util.SmartRenamer
 import kotlinx.coroutines.CancellationException
@@ -17,7 +18,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 private const val ORG_BATCH_SIZE = 60
-private const val ORG_FALLBACK_FOLDER = "Lainnya (Belum Dikelompokkan)"
+private const val ORG_CUSTOM_MODE = 3
 
 class PikPakOrganizeState(private val hub: PikPakAiHub) {
     data class OrgFile(val item: PikPakDriveItem, val checked: Boolean = true, val done: Boolean = false)
@@ -32,10 +33,10 @@ class PikPakOrganizeState(private val hub: PikPakAiHub) {
 
     /** Kriteria pengelompokan: label UI dan teks yang dikirim ke AI. */
     val modes = listOf(
-        R.string.aihub_org_mode_code to "Kode Seri / Studio (mis. SSIS, MIDV, FC2-PPV, dll.)",
-        R.string.aihub_org_mode_cast to "Nama Pemeran / Aktris",
-        R.string.aihub_org_mode_category to "Kategori / Genre / Jenis File",
-        R.string.aihub_org_mode_custom to "Kustom sesuai instruksi pengguna"
+        R.string.aihub_org_mode_code to "series / studio code (e.g. SSIS, MIDV, FC2-PPV)",
+        R.string.aihub_org_mode_cast to "performer / actress name",
+        R.string.aihub_org_mode_category to "category / genre / file type",
+        R.string.aihub_org_mode_custom to "the user's instructions"
     )
     var modeIndex by mutableIntStateOf(0)
     var notes by mutableStateOf("")
@@ -120,24 +121,16 @@ class PikPakOrganizeState(private val hub: PikPakAiHub) {
                 existing.putIfAbsent(it.name.trim().lowercase(Locale.ROOT), it.name.trim())
             }
 
-            val system = "Kamu adalah asisten organizer file PikPak Cloud Drive.\n" +
-                "Kelompokkan daftar file dalam array \"files\" ke dalam folder tujuan berdasarkan: ${modes[modeIndex].second}.\n" +
-                (if (notes.isNotBlank()) "Instruksi tambahan: ${notes.trim()}\n" else "") +
-                "ATURAN KETAT:\n" +
-                "1. Jika sebuah file cocok dengan folder di \"existingFolders\", WAJIB gunakan nama folder yang persis sama agar tidak membuat folder duplikat.\n" +
-                "2. Jika \"plannedFolders\" disediakan (dari batch sebelumnya), gunakan nama folder yang konsisten bila cocok.\n" +
-                "3. Video dan subtitle (.srt/.ass/.vtt) yang merujuk judul/kode sama WAJIB masuk ke folder yang sama.\n" +
-                "4. Nama folder harus rapi, singkat, dan tanpa karakter ilegal (\\ / : * ? \" < > |).\n" +
-                "5. SETIAP file dalam input \"files\" WAJIB dimasukkan ke salah satu grup.\n" +
-                "6. Kembalikan HANYA JSON objek: {\"groups\":[{\"folderName\":\"Nama Folder\",\"reason\":\"alasan singkat\",\"fileIds\":[\"id1\",\"id2\"]}]}"
-
+            val lang = hub.outputLanguage
+            val system = buildSystemPrompt(modeIndex, notes.trim(), lang)
+            val fallbackFolder = lang.ungroupedFolder
             val merged = LinkedHashMap<String, Group>()
             val assigned = HashSet<String>()
             val batches = files.chunked(ORG_BATCH_SIZE)
             var done = 0
             fun publish() {
                 groups.clear()
-                groups.addAll(merged.values.sortedWith(compareBy<Group> { it.name == ORG_FALLBACK_FOLDER }
+                groups.addAll(merged.values.sortedWith(compareBy<Group> { it.name == fallbackFolder }
                     .thenBy { it.name.lowercase(Locale.ROOT) }))
                 originId = folder
                 originName = folderName
@@ -184,10 +177,10 @@ class PikPakOrganizeState(private val hub: PikPakAiHub) {
                 // File yang terlewat AI masuk "Lainnya" tanpa centang
                 val missed = batch.filter { assigned.add(it.id) }.map { OrgFile(it, checked = false) }
                 if (missed.isNotEmpty()) {
-                    val key = ORG_FALLBACK_FOLDER.lowercase(Locale.ROOT)
+                    val key = fallbackFolder.lowercase(Locale.ROOT)
                     val current = merged[key]
                     merged[key] = current?.copy(files = current.files + missed)
-                        ?: Group(nextUid++, ORG_FALLBACK_FOLDER, hub.vm.str(R.string.aihub_org_fallback_reason), missed)
+                        ?: Group(nextUid++, fallbackFolder, hub.vm.str(R.string.aihub_org_fallback_reason), missed)
                 }
                 done += batch.size
                 publish()
@@ -195,6 +188,30 @@ class PikPakOrganizeState(private val hub: PikPakAiHub) {
             }
             hub.report(R.string.aihub_org_done, groups.size, files.size)
         }
+    }
+
+    private fun buildSystemPrompt(mode: Int, userNotes: String, lang: AiOutputLanguage): String {
+        val custom = mode == ORG_CUSTOM_MODE
+        val intro = "You organize files in a PikPak cloud drive.\n" +
+            "Group the entries of the \"files\" array into destination folders based on ${modes[mode].second}.\n"
+        val instructions = when {
+            userNotes.isBlank() -> ""
+            custom -> "USER INSTRUCTIONS (HIGHEST PRIORITY - follow them exactly, including any language or naming style they ask for):\n$userNotes\n"
+            else -> "ADDITIONAL USER INSTRUCTIONS (they win over the rules below on conflict): $userNotes\n"
+        }
+        val language = if (custom && userNotes.isNotBlank()) {
+            "DEFAULT LANGUAGE, only if the user instructions say nothing about it: write new folder names and reasons in ${lang.promptName}.\n"
+        } else {
+            "OUTPUT LANGUAGE: ${lang.promptName}. New category folder names and reasons MUST be in ${lang.promptName}. Keep codes and personal names as they are.\n"
+        }
+        return intro + instructions + language +
+            "STRICT RULES:\n" +
+            "1. If a file fits a folder listed in \"existingFolders\", you MUST reuse that exact name (even if it is in another language) so no duplicate folder is created.\n" +
+            "2. If \"plannedFolders\" is given (from earlier batches), reuse those names when they fit.\n" +
+            "3. Videos and subtitles (.srt/.ass/.vtt) that refer to the same title or code MUST go into the same folder.\n" +
+            "4. Folder names must be tidy, short and free of these characters: \\ / : * ? \" < > |\n" +
+            "5. EVERY entry of \"files\" MUST be placed in one group.\n" +
+            "6. Return ONLY a JSON object: {\"groups\":[{\"folderName\":\"...\",\"reason\":\"...\",\"fileIds\":[\"id1\",\"id2\"]}]}"
     }
 
     private fun plan(): List<Group> = groups.filter { g ->

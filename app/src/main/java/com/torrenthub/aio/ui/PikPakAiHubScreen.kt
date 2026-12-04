@@ -234,6 +234,15 @@ fun HubAiSettings(hub: PikPakAiHub, showFallback: Boolean = false) {
                 stringResource(R.string.aihub_model_none), hub::updateFallbackModel
             )
         }
+        HubDropdown(
+            stringResource(R.string.aihub_target_lang),
+            listOf(
+                TARGET_LANGUAGE_AUTO to stringResource(R.string.aihub_target_lang_auto),
+                "en" to stringResource(R.string.lang_en),
+                "id" to stringResource(R.string.lang_id)
+            ),
+            hub.targetLanguage, !hub.busy, hub::selectTargetLanguage
+        )
         TextButton(onClick = { hub.loadModels() }, enabled = !hub.busy && hub.hasApiKey) {
             Text(stringResource(R.string.aihub_btn_load_models), fontSize = 12.sp)
         }

@@ -5,14 +5,18 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -206,23 +210,28 @@ class SmartWebViewContainer(
     }
 }
 
-class BrowserWebViewHolder {
+class BrowserWebViewHolder(private val vm: AppViewModel, private val tab: BrowserTab) {
     var webView: SmartBrowserWebView? = null
+        private set
+    /** Naik bila WebView harus dibuat ulang (proses render mati). */
+    var generation by mutableIntStateOf(0)
+        private set
+    private var contextWrapper: MutableContextWrapper? = null
     private var containerView: SmartWebViewContainer? = null
     private var docStartScriptHandler: ScriptHandler? = null
     private var adShieldScriptHandler: ScriptHandler? = null
     private var swipeHintScriptHandler: ScriptHandler? = null
-    val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    var lastAppliedRevision: Int = -1
-    var lastAppliedShield: Boolean? = null
+    private val bridgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** View.post tertunda selama WebView tidak terpasang, jadi tab latar memakai Handler utama. */
+    private val main = Handler(Looper.getMainLooper())
+    private var lastAppliedRevision: Int = -1
+    private var lastAppliedShield: Boolean? = null
+    private var destroyed = false
 
-    @Volatile var allowTabSwipe: Boolean = true
+    val allowTabSwipe: Boolean get() = vm.browserTabSwipeEnabled
     @Volatile var domCanScrollLeft: Boolean = false
     @Volatile var domCanScrollRight: Boolean = false
     @Volatile var domIsInteractiveHorizontal: Boolean = false
-
-    var onInterceptMagnet: ((String) -> Unit)? = null
-    var onInterceptUserscriptUrl: ((String) -> Unit)? = null
 
     fun resetTouchScrollHints() {
         domCanScrollLeft = false
@@ -230,7 +239,7 @@ class BrowserWebViewHolder {
         domIsInteractiveHorizontal = false
     }
 
-    fun syncDocumentStartScripts(context: Context, vm: AppViewModel) {
+    fun syncDocumentStartScripts(context: Context) {
         val wv = webView ?: return
         val supportsDocStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         if (!supportsDocStart) return
@@ -257,17 +266,162 @@ class BrowserWebViewHolder {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    fun getOrCreateContainer(activityContext: Context, vm: AppViewModel): SmartWebViewContainer {
-        allowTabSwipe = vm.browserTabSwipeEnabled
-        containerView?.let { existingContainer ->
-            (existingContainer.parent as? ViewGroup)?.removeView(existingContainer)
-            syncDocumentStartScripts(activityContext, vm)
-            return existingContainer
-        }
+    fun getOrCreateContainer(activityContext: Context): SmartWebViewContainer {
+        if (destroyed) return SmartWebViewContainer(activityContext, this)
+        val wv = ensureWebView(activityContext, loadInitial = true)
+        contextWrapper?.baseContext = activityContext
+        val container = containerView?.takeIf { it.context === activityContext }
+            ?: SmartWebViewContainer(activityContext, this).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                (wv.parent as? ViewGroup)?.removeView(wv)
+                addView(wv)
+            }
+        containerView = container
+        (container.parent as? ViewGroup)?.removeView(container)
+        syncDocumentStartScripts(activityContext)
+        wv.onResume()
+        return container
+    }
 
+    fun pause() {
+        webView?.onPause()
+    }
+
+    fun resume() {
+        webView?.onResume()
+    }
+
+    private fun removeContainer() {
+        containerView?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.removeAllViews()
+        }
+        containerView = null
+    }
+
+    fun detach(appContext: Context) {
+        pause()
+        removeContainer()
+        contextWrapper?.baseContext = appContext
+    }
+
+    private fun releaseWebView() {
+        removeContainer()
+        webView?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.stopLoading()
+            it.destroy()
+        }
+        webView = null
+        contextWrapper = null
+        docStartScriptHandler = null
+        adShieldScriptHandler = null
+        swipeHintScriptHandler = null
+        lastAppliedRevision = -1
+        lastAppliedShield = null
+    }
+
+    fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        bridgeScope.cancel()
+        main.removeCallbacksAndMessages(null)
+        releaseWebView()
+    }
+
+    /** Tab popup yang ternyata hanya berisi magnet/unduhan tidak perlu dibiarkan kosong. */
+    private fun closeIfBlankPopup() {
+        if (tab.isBlankPopup) main.post { vm.browserTabs.close(tab.id) }
+    }
+
+    private fun interceptMagnet(url: String) {
+        vm.browserTabs.interceptedMagnet = url
+        closeIfBlankPopup()
+    }
+
+    private fun interceptUserscript(url: String) {
+        vm.browserTabs.interceptedScriptUrl = url
+        closeIfBlankPopup()
+    }
+
+    /** @return true bila URL pertama tab popup ditolak anti-popup; tabnya ditutup. */
+    private fun rejectPopup(url: String): Boolean {
+        val popup = tab.pendingPopup ?: return false
+        if (!isWebUrl(url)) return false
+        tab.pendingPopup = null
+        if (!vm.browserAdShieldEnabled) return false
+        // Tautan yang benar-benar diketuk boleh lintas domain; window.open skrip kena aturan ketat
+        val blocked = if (popup.fromLink) {
+            AdBlockHelper.isAdUrl(url, hostOf(popup.openerUrl))
+        } else {
+            AdBlockHelper.shouldBlockPopupWindow(url, popup.openerUrl, true, vm.browserAntiPopupStrict)
+        }
+        if (!blocked) return false
+        vm.incrementBlockedAds(vm.browserTabs.tabs.firstOrNull { it.id == popup.openerId } ?: tab)
+        main.post { vm.browserTabs.close(tab.id) }
+        return true
+    }
+
+    private fun openPopupTab(view: WebView, isUserGesture: Boolean, resultMsg: Message?): Boolean {
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+        val hit = view.hitTestResult
+        val fromLink = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        val linkUrl = if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE) hit.extra.orEmpty() else ""
+        if (linkUrl.startsWith("magnet:", ignoreCase = true) || linkUrl.startsWith("ed2k://", ignoreCase = true)) {
+            interceptMagnet(linkUrl)
+            return false
+        }
+        val openerUrl = view.url.orEmpty().ifBlank { tab.url }
+        if (vm.browserAdShieldEnabled && (!isUserGesture || AdBlockHelper.isAdUrl(linkUrl, hostOf(openerUrl)))) {
+            vm.incrementBlockedAds(tab)
+            return false
+        }
+        val activityContext = contextWrapper?.baseContext ?: return false
+        val child = vm.browserTabs.newTab(url = "", opener = tab) ?: return false
+        child.isBlankPopup = true
+        child.pendingPopup = PopupOrigin(tab.id, openerUrl, fromLink)
+        // WebView untuk transport tidak boleh memuat apa pun lebih dulu
+        transport.webView = child.holder.ensureWebView(activityContext, loadInitial = false)
+        resultMsg.sendToTarget()
+        return true
+    }
+
+    private fun offerLinkMenu(url: String?): Boolean {
+        val clean = url?.trim().orEmpty()
+        if (!isWebUrl(clean)) return false
+        vm.browserTabs.longPressedLink = clean
+        return true
+    }
+
+    private fun onLinkLongPress(view: WebView): Boolean {
+        val hit = view.hitTestResult
+        return when (hit.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> offerLinkMenu(hit.extra)
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                // extra berisi URL gambar; alamat tautannya harus diminta terpisah
+                val reply = object : Handler(Looper.getMainLooper()) {
+                    override fun handleMessage(msg: Message) {
+                        offerLinkMenu(msg.data.getString("url"))
+                    }
+                }
+                view.requestFocusNodeHref(reply.obtainMessage())
+                true
+            }
+            else -> false
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun ensureWebView(activityContext: Context, loadInitial: Boolean): SmartBrowserWebView {
+        webView?.let { return it }
         val appCtx = activityContext.applicationContext
-        val wv = SmartBrowserWebView(activityContext).apply {
+        // Context dibungkus agar WebView bisa bertahan saat Activity berganti
+        val wrapper = MutableContextWrapper(activityContext)
+        val wv = SmartBrowserWebView(wrapper).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -301,7 +455,8 @@ class BrowserWebViewHolder {
                     fun onTextSelected(text: String, isCopy: Boolean) {
                         val clean = text.trim()
                         if (clean.length in 2..180) {
-                            post {
+                            main.post {
+                                if (vm.browserTabs.activeId != tab.id) return@post
                                 vm.browserSelectedQuery = clean
                                 if (isCopy) {
                                     vm.emitToast(vm.str(R.string.toast_text_selected_hint))
@@ -322,7 +477,7 @@ class BrowserWebViewHolder {
 
                     @JavascriptInterface
                     fun setClipboard(text: String) {
-                        post {
+                        main.post {
                             val cm = appCtx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("Userscript", text))
                         }
@@ -333,24 +488,24 @@ class BrowserWebViewHolder {
                         if (targetUrl.startsWith("http://", ignoreCase = true) ||
                             targetUrl.startsWith("https://", ignoreCase = true)
                         ) {
-                            post { loadUrl(targetUrl) }
+                            main.post { webView?.loadUrl(targetUrl) }
                         }
                     }
 
                     @JavascriptInterface
                     fun onScriptActivated(scriptId: String, scriptName: String) {
-                        post {
-                            if (scriptName !in vm.activePageScriptNames) {
-                                vm.activePageScriptNames.add(scriptName)
+                        main.post {
+                            if (scriptName !in tab.activeScriptNames) {
+                                tab.activeScriptNames.add(scriptName)
                             }
                         }
                     }
 
                     @JavascriptInterface
                     fun registerMenuCommand(scriptId: String, scriptName: String, cmdId: String, caption: String) {
-                        post {
-                            if (vm.activePageMenuCommands.none { it.cmdId == cmdId }) {
-                                vm.activePageMenuCommands.add(
+                        main.post {
+                            if (tab.menuCommands.none { it.cmdId == cmdId }) {
+                                tab.menuCommands.add(
                                     UserscriptMenuCmd(scriptId, scriptName, cmdId, caption)
                                 )
                             }
@@ -359,7 +514,7 @@ class BrowserWebViewHolder {
 
                     @JavascriptInterface
                     fun onPopupBlocked(blockedUrl: String) {
-                        post { vm.incrementBlockedAds() }
+                        main.post { vm.incrementBlockedAds(tab) }
                     }
 
                     @JavascriptInterface
@@ -380,16 +535,16 @@ class BrowserWebViewHolder {
                 val cleanUrl = dlUrl?.trim().orEmpty()
                 if (cleanUrl.isBlank()) return@setDownloadListener
                 if (cleanUrl.startsWith("magnet:", ignoreCase = true) || cleanUrl.startsWith("ed2k://", ignoreCase = true)) {
-                    post { onInterceptMagnet?.invoke(cleanUrl) }
+                    main.post { interceptMagnet(cleanUrl) }
                     return@setDownloadListener
                 }
                 val cleanPath = cleanUrl.substringBefore('?').substringBefore('#')
                 if (cleanPath.endsWith(".user.js", ignoreCase = true)) {
-                    post { onInterceptUserscriptUrl?.invoke(cleanUrl) }
+                    main.post { interceptUserscript(cleanUrl) }
                     return@setDownloadListener
                 }
-                val ref = this.url ?: vm.browserCurrentUrl
-                post {
+                val ref = this.url ?: tab.url
+                main.post {
                     vm.startBrowserFileDownload(
                         url = cleanUrl,
                         userAgent = userAgent,
@@ -398,17 +553,20 @@ class BrowserWebViewHolder {
                         contentLength = contentLength,
                         referer = ref
                     )
+                    closeIfBlankPopup()
                 }
             }
 
+            setOnLongClickListener { onLinkLongPress(this) }
+
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    vm.browserProgress = newProgress
-                    vm.browserIsLoading = newProgress in 1..99
+                    tab.progress = newProgress
+                    tab.isLoading = newProgress in 1..99
                 }
 
                 override fun onReceivedTitle(view: WebView?, title: String?) {
-                    vm.browserPageTitle = title.orEmpty()
+                    tab.title = title.orEmpty()
                 }
 
                 override fun onCreateWindow(
@@ -416,38 +574,12 @@ class BrowserWebViewHolder {
                     isDialog: Boolean,
                     isUserGesture: Boolean,
                     resultMsg: Message?
-                ): Boolean {
-                    if (view == null) return false
-                    val hit = view.hitTestResult
-                    val targetUrl = hit.extra.orEmpty()
-                    if (targetUrl.startsWith("magnet:", ignoreCase = true) ||
-                        targetUrl.startsWith("ed2k://", ignoreCase = true)
-                    ) {
-                        onInterceptMagnet?.invoke(targetUrl)
-                        return false
-                    }
-                    if (vm.browserAdShieldEnabled) {
-                        val curPage = view.url.orEmpty().ifBlank { vm.browserCurrentUrl }
-                        if (AdBlockHelper.shouldBlockPopupWindow(
-                                targetUrl = targetUrl,
-                                currentPageUrl = curPage,
-                                isUserGesture = isUserGesture,
-                                strictAntiPopup = vm.browserAntiPopupStrict
-                            )
-                        ) {
-                            vm.incrementBlockedAds()
-                            return false
-                        }
-                    }
-                    if (targetUrl.startsWith("http://", ignoreCase = true) ||
-                        targetUrl.startsWith("https://", ignoreCase = true)
-                    ) {
-                        view.loadUrl(targetUrl)
-                    }
-                    return false
+                ): Boolean = view != null && openPopupTab(view, isUserGesture, resultMsg)
+
+                override fun onCloseWindow(window: WebView?) {
+                    main.post { vm.browserTabs.close(tab.id) }
                 }
             }
-
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView?,
@@ -455,9 +587,9 @@ class BrowserWebViewHolder {
                 ): WebResourceResponse? {
                     if (request != null && vm.browserAdShieldEnabled) {
                         val reqUrl = request.url?.toString().orEmpty()
-                        val pageHost = try { Uri.parse(vm.browserCurrentUrl).host.orEmpty() } catch (_: Exception) { "" }
+                        val pageHost = hostOf(tab.url)
                         if (AdBlockHelper.isAdUrl(reqUrl, pageHost)) {
-                            view?.post { vm.incrementBlockedAds() }
+                            main.post { vm.incrementBlockedAds(tab) }
                             return AdBlockHelper.emptyResponse()
                         }
                     }
@@ -472,13 +604,13 @@ class BrowserWebViewHolder {
                     if (url.isBlank()) return false
 
                     if (url.startsWith("magnet:", ignoreCase = true) || url.startsWith("ed2k://", ignoreCase = true)) {
-                        onInterceptMagnet?.invoke(url)
+                        interceptMagnet(url)
                         return true
                     }
 
                     val cleanPath = url.substringBefore('?').substringBefore('#')
                     if (cleanPath.endsWith(".user.js", ignoreCase = true)) {
-                        onInterceptUserscriptUrl?.invoke(url)
+                        interceptUserscript(url)
                         return true
                     }
 
@@ -486,13 +618,16 @@ class BrowserWebViewHolder {
                         !url.startsWith("https://", ignoreCase = true)
                     ) {
                         if (vm.browserAdShieldEnabled) {
-                            vm.incrementBlockedAds()
+                            vm.incrementBlockedAds(tab)
                         }
+                        closeIfBlankPopup()
                         return true
                     }
 
+                    if (rejectPopup(url)) return true
+
                     if (vm.browserAdShieldEnabled && request != null) {
-                        val curUrl = view?.url?.takeIf { it.isNotBlank() } ?: vm.browserCurrentUrl
+                        val curUrl = view?.url?.takeIf { it.isNotBlank() } ?: tab.url
                         if (AdBlockHelper.shouldBlockNavigation(
                                 targetUrl = url,
                                 currentPageUrl = curUrl,
@@ -501,22 +636,38 @@ class BrowserWebViewHolder {
                                 strictAntiPopup = vm.browserAntiPopupStrict
                             )
                         ) {
-                            vm.incrementBlockedAds()
+                            vm.incrementBlockedAds(tab)
                             return true
                         }
                     }
                     return false
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                    syncHistoryState(view)
+                }
+
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    // Tanpa penanganan ini aplikasi ikut tertutup; WebView dibuat ulang saat tab tampil
+                    main.post {
+                        releaseWebView()
+                        generation++
+                    }
+                    return true
+                }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                     super.onPageStarted(view, url, favicon)
-                    vm.activePageScriptNames.clear()
-                    vm.activePageMenuCommands.clear()
-                    if (!url.isNullOrBlank()) {
-                        vm.saveBrowserLastUrl(url)
+                    if (url != null && isWebUrl(url)) {
+                        if (rejectPopup(url)) return
+                        tab.isBlankPopup = false
                     }
-                    vm.browserCanGoBack = view?.canGoBack() == true
-                    vm.browserCanGoForward = view?.canGoForward() == true
+                    tab.activeScriptNames.clear()
+                    tab.menuCommands.clear()
+                    if (!url.isNullOrBlank()) {
+                        vm.saveBrowserTabUrl(tab, url)
+                    }
+                    syncHistoryState(view)
 
                     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && view != null) {
                         view.evaluateJavascript(SWIPE_SCROLL_HINT_JS, null)
@@ -531,11 +682,10 @@ class BrowserWebViewHolder {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     if (!url.isNullOrBlank()) {
-                        vm.saveBrowserLastUrl(url)
+                        vm.saveBrowserTabUrl(tab, url)
                     }
-                    vm.browserIsLoading = false
-                    vm.browserCanGoBack = view?.canGoBack() == true
-                    vm.browserCanGoForward = view?.canGoForward() == true
+                    tab.isLoading = false
+                    syncHistoryState(view)
 
                     if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) && view != null) {
                         view.evaluateJavascript(SWIPE_SCROLL_HINT_JS, null)
@@ -546,74 +696,67 @@ class BrowserWebViewHolder {
             }
         }
 
-        val container = SmartWebViewContainer(activityContext, this).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            addView(wv)
-        }
-
+        contextWrapper = wrapper
         webView = wv
-        containerView = container
-        syncDocumentStartScripts(activityContext, vm)
-        wv.loadUrl(vm.browserCurrentUrl)
-        return container
+        syncDocumentStartScripts(activityContext)
+        if (loadInitial) wv.loadUrl(tab.url.ifBlank { BROWSER_HOME_URL })
+        return wv
     }
 
-    fun destroy() {
-        bridgeScope.cancel()
-        containerView?.removeAllViews()
-        containerView = null
-        webView?.destroy()
-        webView = null
+    private fun syncHistoryState(view: WebView?) {
+        tab.canGoBack = view?.canGoBack() == true
+        tab.canGoForward = view?.canGoForward() == true
     }
 }
 
+private fun isWebUrl(url: String): Boolean =
+    url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
+
+private fun hostOf(url: String): String =
+    try { Uri.parse(url).host.orEmpty() } catch (_: Exception) { "" }
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Boolean = true) {
+fun BrowserScreen(vm: AppViewModel, isActive: Boolean = true) {
     val p = AppTheme.palette
+    val browser = vm.browserTabs
+    val tab = browser.active
+    val holder = tab.holder
+    val hasOpener = browser.tabs.any { it.id == tab.openerId }
     val context = LocalContext.current
     val activityContext = LocalView.current.context
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    var addressInput by remember(vm.browserCurrentUrl) { mutableStateOf(vm.browserCurrentUrl) }
+    var addressInput by remember(tab.id, tab.url) { mutableStateOf(tab.url) }
+    var showTabsSheet by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
     var showUserscriptsDialog by remember { mutableStateOf(false) }
     var showDetectDialog by remember { mutableStateOf(false) }
     var detectedCandidates by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    var interceptedMagnet by remember { mutableStateOf<String?>(null) }
     var pendingInstallScriptCode by remember { mutableStateOf<String?>(null) }
     var pendingInstallScriptMeta by remember { mutableStateOf<UserscriptItem?>(null) }
     var pendingInstallSourceUrl by remember { mutableStateOf("") }
 
-    SideEffect {
-        holder.allowTabSwipe = vm.browserTabSwipeEnabled
-    }
-
-    DisposableEffect(holder) {
-        holder.onInterceptMagnet = { mag -> interceptedMagnet = mag }
-        holder.onInterceptUserscriptUrl = { scriptUrl ->
-            scope.launch {
-                vm.emitToast(vm.str(R.string.toast_checking_script))
-                try {
-                    val code = HttpClient.getString(scriptUrl, timeoutSec = 25L)
-                    if (code.isNotBlank()) {
-                        pendingInstallSourceUrl = scriptUrl
-                        pendingInstallScriptCode = code
-                        pendingInstallScriptMeta = UserscriptManager.parseMetadata(code, scriptUrl)
-                    }
-                } catch (e: Exception) {
-                    vm.emitToast(vm.str(R.string.toast_download_failed, e.message ?: "Error"))
+    val scriptUrlRequest = browser.interceptedScriptUrl
+    LaunchedEffect(scriptUrlRequest) {
+        val scriptUrl = scriptUrlRequest ?: return@LaunchedEffect
+        // Unduhan jalan di scope layar: mengosongkan permintaan akan membatalkan efek ini
+        scope.launch {
+            vm.emitToast(vm.str(R.string.toast_checking_script))
+            try {
+                val code = HttpClient.getString(scriptUrl, timeoutSec = 25L)
+                if (code.isNotBlank()) {
+                    pendingInstallSourceUrl = scriptUrl
+                    pendingInstallScriptCode = code
+                    pendingInstallScriptMeta = UserscriptManager.parseMetadata(code, scriptUrl)
                 }
+            } catch (e: Exception) {
+                vm.emitToast(vm.str(R.string.toast_download_failed, e.message ?: "Error"))
             }
         }
-        onDispose {}
+        browser.interceptedScriptUrl = null
     }
-
     DisposableEffect(context, isActive) {
         if (!isActive) {
             return@DisposableEffect onDispose {}
@@ -635,12 +778,18 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
         }
     }
 
-    LaunchedEffect(vm.userscriptRevision, vm.browserAdShieldEnabled) {
-        holder.syncDocumentStartScripts(activityContext, vm)
+    LaunchedEffect(tab.id, vm.userscriptRevision, vm.browserAdShieldEnabled) {
+        holder.syncDocumentStartScripts(activityContext)
     }
 
-    BackHandler(enabled = isActive && vm.browserCanGoBack) {
-        holder.webView?.goBack()
+    // Di halaman pertama tab turunan, Back menutup tab dan kembali ke tab induk
+    fun goBack() {
+        val wv = holder.webView
+        if (wv?.canGoBack() == true) wv.goBack() else if (hasOpener) browser.close(tab.id)
+    }
+
+    BackHandler(enabled = isActive && (tab.canGoBack || hasOpener)) {
+        goBack()
     }
 
     fun navigateInput(raw: String) {
@@ -659,9 +808,9 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
     fun runOneClickPageDetector() {
         val wv = holder.webView
         val fallbackList = mutableListOf<String>()
-        Formatters.extractVideoCode(vm.browserCurrentUrl).takeIf { it.isNotBlank() }?.let { fallbackList.add(it) }
-        Formatters.extractVideoCode(vm.browserPageTitle).takeIf { it.isNotBlank() && it !in fallbackList }?.let { fallbackList.add(it) }
-        vm.browserPageTitle
+        Formatters.extractVideoCode(tab.url).takeIf { it.isNotBlank() }?.let { fallbackList.add(it) }
+        Formatters.extractVideoCode(tab.title).takeIf { it.isNotBlank() && it !in fallbackList }?.let { fallbackList.add(it) }
+        tab.title
             .replace(Regex("\\s*[-|–—·•]\\s*(Watch|Free|Online|IMDb|JavDB|MissAV|MyDramaList|YouTube|Google|Wikipedia).*$", RegexOption.IGNORE_CASE), "")
             .trim()
             .takeIf { it.length in 2..120 && it !in fallbackList }
@@ -708,7 +857,8 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val wideLayout = maxWidth > 600.dp
         Column(modifier = Modifier.fillMaxSize()) {
             // Top Compact Address & Toolbar
             Surface(color = p.barSurface) {
@@ -721,8 +871,8 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
-                            onClick = { holder.webView?.goBack() },
-                            enabled = vm.browserCanGoBack,
+                            onClick = { goBack() },
+                            enabled = tab.canGoBack || hasOpener,
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.cd_back), modifier = Modifier.size(19.dp))
@@ -751,17 +901,22 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
 
                         IconButton(
                             onClick = {
-                                if (vm.browserIsLoading) holder.webView?.stopLoading()
+                                if (tab.isLoading) holder.webView?.stopLoading()
                                 else holder.webView?.reload()
                             },
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
-                                if (vm.browserIsLoading) Icons.Default.Close else Icons.Default.Refresh,
+                                if (tab.isLoading) Icons.Default.Close else Icons.Default.Refresh,
                                 contentDescription = stringResource(R.string.cd_refresh),
                                 modifier = Modifier.size(19.dp),
                                 tint = p.textPrimary
                             )
+                        }
+
+                        BrowserTabCountButton(browser.tabs.size) {
+                            focusManager.clearFocus()
+                            showTabsSheet = true
                         }
 
                         IconButton(
@@ -776,6 +931,8 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                             )
                         }
                     }
+
+                    if (wideLayout) BrowserTabStrip(browser)
 
                     // Second compact action strip
                     Row(
@@ -864,7 +1021,7 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                             ) {
                                 Text(
                                     text = if (vm.browserAdShieldEnabled) {
-                                        stringResource(R.string.browser_adblock_badge_on, vm.browserBlockedAdsCount)
+                                        stringResource(R.string.browser_adblock_badge_on, tab.blockedAdsCount)
                                     } else {
                                         stringResource(R.string.browser_adblock_badge_off)
                                     },
@@ -877,9 +1034,9 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                         }
                     }
 
-                    if (vm.browserIsLoading) {
+                    if (tab.isLoading) {
                         LinearProgressIndicator(
-                            progress = { (vm.browserProgress / 100f).coerceIn(0f, 1f) },
+                            progress = { (tab.progress / 100f).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(2.dp),
@@ -892,13 +1049,15 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                 }
             }
 
-            // Persistent WebView wrapped in SmartWebViewContainer for Pager swipe arbitration
-            AndroidView(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                factory = { holder.getOrCreateContainer(activityContext, vm) }
-            )
+            // WebView per tab disimpan di holder; AndroidView hanya memasang milik tab aktif
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                key(tab.id, holder.generation) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { holder.getOrCreateContainer(activityContext) }
+                    )
+                }
+            }
         }
 
         // Floating Action Card when user selects or copies movie title / code!
@@ -983,6 +1142,27 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
         }
     }
 
+    if (showTabsSheet) {
+        BrowserTabsSheet(browser) { showTabsSheet = false }
+    }
+
+    browser.longPressedLink?.let { link ->
+        BrowserLinkDialog(
+            link = link,
+            onOpenInNewTab = {
+                browser.longPressedLink = null
+                browser.newTab(url = link, opener = tab)
+            },
+            onCopy = {
+                browser.longPressedLink = null
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("URL", link))
+                vm.emitToast(vm.str(R.string.toast_link_copied, link.take(40)))
+            },
+            onDismiss = { browser.longPressedLink = null }
+        )
+    }
+
     // 1-Click Detect Code / Title Dialog
     if (showDetectDialog) {
         Dialog(onDismissRequest = { showDetectDialog = false }) {
@@ -1065,8 +1245,8 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                         Button(
                             onClick = {
                                 vm.addBrowserBookmark(
-                                    title = vm.browserPageTitle.ifBlank { vm.browserCurrentUrl },
-                                    url = vm.browserCurrentUrl
+                                    title = tab.title.ifBlank { tab.url },
+                                    url = tab.url
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
@@ -1074,7 +1254,7 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                         ) {
                             Text(stringResource(R.string.browser_btn_save_page), fontSize = 12.sp, color = Color.White)
                         }
-                        if (vm.browserCanGoForward) {
+                        if (tab.canGoForward) {
                             OutlinedButton(onClick = {
                                 holder.webView?.goForward()
                                 showBookmarksDialog = false
@@ -1185,11 +1365,10 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
     }
 
     // Intercepted Magnet / ED2K Link Dialog inside Browser
-    if (interceptedMagnet != null) {
-        val rawMag = interceptedMagnet!!
+    browser.interceptedMagnet?.let { rawMag ->
         val enrichedMag = vm.prepareMagnet(rawMag)
         AlertDialog(
-            onDismissRequest = { interceptedMagnet = null },
+            onDismissRequest = { browser.interceptedMagnet = null },
             title = { Text(stringResource(R.string.browser_magnet_title), fontWeight = FontWeight.Bold) },
             text = {
                 Text(enrichedMag, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, maxLines = 4, overflow = TextOverflow.Ellipsis)
@@ -1198,7 +1377,7 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(
                         onClick = {
-                            interceptedMagnet = null
+                            browser.interceptedMagnet = null
                             vm.sendMagnetsToPikPak(listOf(enrichedMag))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
@@ -1209,7 +1388,7 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
                         onClick = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("Magnet", enrichedMag))
-                            interceptedMagnet = null
+                            browser.interceptedMagnet = null
                             vm.emitToast(vm.str(R.string.toast_link_copied, enrichedMag.take(40)))
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
@@ -1220,7 +1399,7 @@ fun BrowserScreen(vm: AppViewModel, holder: BrowserWebViewHolder, isActive: Bool
             },
             dismissButton = {
                 TextButton(onClick = {
-                    interceptedMagnet = null
+                    browser.interceptedMagnet = null
                     ExternalPlayerHelper.streamMagnetWithChooser(context, enrichedMag, vm)
                 }) {
                     Text(stringResource(R.string.browser_btn_external_app))

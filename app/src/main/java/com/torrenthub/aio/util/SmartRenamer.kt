@@ -252,15 +252,24 @@ object SmartRenamer {
         "\\b(yang|dan|di|ke|dari|untuk|dengan|pada|dalam|saat|malam|hari|cinta|istri|suami|kakak|adik|ibu|ayah|gadis|wanita|pria|teman|guru|siswa|bos|kantor|rumah|kamar|hotel|rahasia|terlarang|manis|hangat|indah|pertama|terakhir|bersama|sendiri|tanpa|oleh|karena|ketika|setelah|sebelum|bagian|awal|akhir|kencan|liburan|pesta|tetangga|dokter|perawat|pelayan|bosan|rindu|cantik|muda|tua|baru|lama|penuh|diam|pelan|keras)\\b",
         RegexOption.IGNORE_CASE
     )
+    private val EN_WORDS_RE = Regex(
+        "\\b(the|a|an|and|of|in|on|at|to|for|with|from|my|her|his|our|after|before|when|night|love|wife|husband|sister|brother|girl|woman|man|friend|teacher|student|boss|office|house|room|secret|first|last)\\b",
+        RegexOption.IGNORE_CASE
+    )
     private val ID_PART_SUFFIX_RE = Regex("\\s-\\s\\((?:1\\s-\\sBagian\\sAwal|2\\s-\\sBagian\\sAkhir|Bagian\\s\\d{1,3})\\)$", RegexOption.IGNORE_CASE)
+    private val EN_PART_SUFFIX_RE = Regex("\\s-\\s\\((?:1\\s-\\sFirst\\sPart|2\\s-\\sFinal\\sPart|Part\\s\\d{1,3})\\)$", RegexOption.IGNORE_CASE)
 
-    fun isAlreadyCleanIndonesian(fileName: String): Boolean {
+    /** Nama yang sudah rapi dalam bahasa [lang]; nama rapi berbahasa lain tetap perlu diterjemahkan. */
+    fun isAlreadyClean(fileName: String, lang: AiOutputLanguage): Boolean {
         val base = splitExt(fileName).first.trim()
         if (base.length < 4 || CJK_RE.containsMatchIn(base) || SPAM_RE.containsMatchIn(base)) return false
         if (extractStrictCode(fileName).isNotEmpty()) return false
-        if (ID_PART_SUFFIX_RE.containsMatchIn(base)) return true
+        val english = lang == AiOutputLanguage.EN
+        if ((if (english) ID_PART_SUFFIX_RE else EN_PART_SUFFIX_RE).containsMatchIn(base)) return false
+        if ((if (english) EN_PART_SUFFIX_RE else ID_PART_SUFFIX_RE).containsMatchIn(base)) return true
+        if (english && ID_WORDS_RE.containsMatchIn(base)) return false
         val words = base.split(Regex("\\s+")).filter { it.isNotBlank() }
-        return words.size in 2..14 && ID_WORDS_RE.containsMatchIn(base)
+        return words.size in 2..14 && (if (english) EN_WORDS_RE else ID_WORDS_RE).containsMatchIn(base)
     }
 
     fun seriesKeyOf(text: String): String = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFKC)
@@ -270,13 +279,15 @@ object SmartRenamer {
     fun cleanSeriesTitle(raw: String): String = sanitize(raw)
         .replace(Regex("\\.(mp4|mkv|avi|mov|wmv|flv|webm|m4v|ts|rmvb)$", RegexOption.IGNORE_CASE), "")
         .trim()
-        .replace(Regex("\\s*[-–—]\\s*\\(\\s*(?:\\d+\\s*[-–—]\\s*)?Bagian[^)]*\\)\\s*$", RegexOption.IGNORE_CASE), "")
+        .replace(Regex("\\s*[-–—]\\s*\\(\\s*(?:\\d+\\s*[-–—]\\s*)?(?:Bagian|Part|First\\s+Part|Final\\s+Part)\\b[^)]*\\)\\s*$", RegexOption.IGNORE_CASE), "")
         .replace(Regex("\\s{2,}"), " ")
         .replace(Regex("[-–—\\s]+$"), "")
         .trim()
 
     fun isSeriesMember(entry: Entry): Boolean =
-        entry.seriesSize >= 2 || Regex("\\s-\\s\\((?:1\\s-\\sBagian|2\\s-\\sBagian|Bagian\\s)", RegexOption.IGNORE_CASE).containsMatchIn(entry.newName)
+        entry.seriesSize >= 2 ||
+            Regex("\\s-\\s\\((?:1\\s-\\s(?:Bagian|First)|2\\s-\\s(?:Bagian|Final)|Bagian\\s|Part\\s)", RegexOption.IGNORE_CASE)
+                .containsMatchIn(entry.newName)
 
     private fun cleanFullId(value: String): String {
         val s = value.replace(Regex("\\s+"), " ").trim()
@@ -315,7 +326,7 @@ object SmartRenamer {
             .replace(Regex("(?:https?://)?(?:www\\.)?[a-z0-9-]+\\.[a-z]{2,6}\\s*[@_ -]*", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("【[^】]{1,40}】|\\[[^\\]]{1,40}\\]"), " ")
             .replace(Regex("\\b(?:4k|2160p|1080p|720p|480p|fhd|uhd|hd|x264|x265|h264|h265|hevc|aac|uncensored|subbed|indosub|engsub)\\b", RegexOption.IGNORE_CASE), " ")
-            .replace(Regex("(?:\\s*[-–—_.]?\\s*(?:\\(\\s*(?:\\d+\\s*[-–—]\\s*)?Bagian[^)]*\\)|(?:part|pt|ep|cd|disc|vol|bagian)\\s*[-_.]?\\s*\\d+|前編|後編|中編|前篇|後篇|中篇|上編|下編|上巻|下巻|上|中|下))\\s*$", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("(?:\\s*[-–—_.]?\\s*(?:\\(\\s*(?:\\d+\\s*[-–—]\\s*)?Bagian[^)]*\\)|\\(\\s*(?:\\d+\\s*[-–—]\\s*)?(?:First|Final)\\s+Part\\s*\\)|\\(\\s*Part\\s*\\d+\\s*\\)|(?:part|pt|ep|cd|disc|vol|bagian)\\s*[-_.]?\\s*\\d+|前編|後編|中編|前篇|後篇|中篇|上編|下編|上巻|下巻|上|中|下))\\s*$", RegexOption.IGNORE_CASE), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
         val norm = seriesKeyOf(stripped)
@@ -407,40 +418,77 @@ object SmartRenamer {
     }
 
     const val SERIES_PRESET = "series-id-az"
+    /** Nilai tersimpan di preferensi; jangan diubah. */
+    const val CUSTOM_PRESET = "Kustom sesuai instruksi tambahan"
+    const val BRACKET_PRESET = "[KODE] Judul Bersih"
+    const val DASH_PRESET = "KODE - Judul Bersih"
+    const val CODE_PRESET = "KODE saja huruf besar (misal SSIS-001.mp4)"
+    const val CLEAN_PRESET = "Hapus tag situs spam, domain iklan & karakter acak saja"
 
-    fun buildPrompt(preset: String, notes: String, seriesHints: List<String>): String {
-        val noteLine = if (notes.isNotBlank()) "Instruksi tambahan pengguna: $notes\n" else ""
+    private fun formatOf(preset: String): String = when (preset) {
+        BRACKET_PRESET -> "[CODE] Clean Title"
+        DASH_PRESET -> "CODE - Clean Title"
+        CODE_PRESET -> "the video code only, in upper case (e.g. SSIS-001.mp4)"
+        CLEAN_PRESET -> "only remove spam site tags, ad domains and random characters; keep the rest of the name"
+        else -> preset
+    }
+
+    private fun fullIdRule(lang: AiOutputLanguage): String =
+        "`full_id`: a COMPLETE, natural translation of the whole original title into ${lang.promptName} " +
+            "(without extension, ad domains or watermarks)."
+
+    fun buildPrompt(preset: String, notes: String, seriesHints: List<String>, lang: AiOutputLanguage): String {
+        if (preset == CUSTOM_PRESET) return buildCustomPrompt(notes, lang)
+        val noteLine = if (notes.isNotBlank()) "ADDITIONAL USER INSTRUCTIONS (they win over the rules below on conflict): $notes\n" else ""
+        val langLine = "OUTPUT LANGUAGE: ${lang.promptName}. Every title and translation you write MUST be in ${lang.promptName}, " +
+            "whatever the language of the source file name.\n"
         if (preset == SERIES_PRESET) {
             val hints = if (seriesHints.isEmpty()) "" else
-                "\nREFERENSI JUDUL SERI DARI BATCH SEBELUMNYA (jika ada lanjutan seri yang sama di batch ini, WAJIB gunakan awalan title persis sama):\n" +
+                "\nSERIES TITLES FROM EARLIER BATCHES (if this batch continues one of these series, reuse its title exactly):\n" +
                     seriesHints.take(35).joinToString("\n") { "- $it" } + "\n"
-            return "Kamu adalah pakar perapi & pengelompok nama file video cloud storage.\n" +
-                "Tugasmu: analisis seluruh daftar nama file video pada batch ini SECARA BERSAMAAN (lintas-file) untuk membandingkan kemiripan judul/konteks antar-file.\n" +
-                noteLine + hints +
-                "\nATURAN KETAT WAJIB DIIKUTI:\n" +
-                "1. DETEKSI KEMIRIPAN & SERI LINTAS FILE: Jika ada 2 atau lebih file dengan inti judul, topik, tokoh, kode, atau konteks yang mirip / merupakan kelanjutan satu sama lain, WAJIB kelompokkan mereka dalam `seriesKey` yang SAMA.\n" +
-                "2. JUDUL RINGKAS & BERSIH (BAHASA INDONESIA): Terjemahkan judul inti ke Bahasa Indonesia dan ringkas menjadi frasa padat dan natural. Buang nama domain/situs, resolusi, watermark, promo Telegram/QQ, tag spam (【...】/[...]), dan kode acak yang tidak relevan.\n" +
-                "3. AWALAN JUDUL WAJIB 100% IDENTIK (UNTUK SORTIR A-Z): Untuk semua file dalam `seriesKey` yang sama, nilai `title` HARUS SAMA PERSIS karakter demi karakter.\n" +
-                "4. PENANDA BAGIAN (`partLabel` & `partOrder`):\n" +
-                "   - Video berdiri sendiri: `partLabel` = \"\" dan `partOrder` = 0.\n" +
-                "   - 2 bagian atau istilah awal/akhir (前編/後編, Part 1/2, A/B, CD1/CD2): `partLabel` = \"1 - Bagian Awal\" (`partOrder`: 1) dan \"2 - Bagian Akhir\" (`partOrder`: 2).\n" +
-                "   - 3 bagian atau lebih: \"Bagian 1\", \"Bagian 2\", dst. Jika >= 10 bagian gunakan 2 digit (\"Bagian 01\").\n" +
-                "5. ANTI NAMA KEMBAR: Setiap file dalam satu seri WAJIB memiliki `partOrder` dan `partLabel` berbeda.\n" +
-                "6. LARANGAN: Jangan masukkan ekstensi file di `title` atau `partLabel`, dan jangan gunakan karakter ilegal: \\ / : * ? \" < > |\n" +
-                "7. TERJEMAHAN PENUH (`full_id`): Untuk setiap file, sertakan terjemahan LENGKAP dan natural Bahasa Indonesia dari seluruh judul asli (tanpa ekstensi dan watermark iklan).\n" +
-                "8. FORMAT OUTPUT: Kembalikan HANYA JSON array berisi tepat 1 objek untuk setiap `i` input:\n" +
-                "[{\"i\":1,\"seriesKey\":\"kencan-malam-di-tokyo\",\"title\":\"Kencan Malam di Tokyo\",\"partLabel\":\"1 - Bagian Awal\",\"partOrder\":1,\"full_id\":\"Kencan Malam di Pusat Kota Tokyo (Bagian Awal)\"}]"
+            return "You are an expert at cleaning up and grouping video file names in cloud storage.\n" +
+                "Analyze ALL file names in this batch TOGETHER and compare titles and context across files.\n" +
+                langLine + noteLine + hints +
+                "\nSTRICT RULES:\n" +
+                "1. CROSS-FILE SERIES DETECTION: files whose core title, topic, performer, code or context match or continue one another MUST share the SAME `seriesKey`.\n" +
+                "2. SHORT CLEAN TITLE: translate the core title into ${lang.promptName} and condense it into a short natural phrase. Remove domains/site names, resolution, watermarks, Telegram/QQ promos, spam tags (【...】/[...]) and irrelevant random codes.\n" +
+                "3. IDENTICAL TITLE PREFIX (FOR A-Z SORTING): all files in one `seriesKey` MUST have exactly the same `title`, character for character.\n" +
+                "4. PART MARKERS (`partLabel` & `partOrder`):\n" +
+                "   - Standalone video: `partLabel` = \"\" and `partOrder` = 0.\n" +
+                "   - Two parts or beginning/ending markers (前編/後編, Part 1/2, A/B, CD1/CD2): `partLabel` = \"${lang.firstPart}\" (`partOrder`: 1) and \"${lang.finalPart}\" (`partOrder`: 2).\n" +
+                "   - Three or more parts: \"${lang.numberedPart("1")}\", \"${lang.numberedPart("2")}\", and so on. With 10 or more parts use two digits (\"${lang.numberedPart("01")}\").\n" +
+                "5. NO DUPLICATES: every file in a series MUST have a different `partOrder` and `partLabel`.\n" +
+                "6. FORBIDDEN: no file extension in `title` or `partLabel`, and none of these characters: \\ / : * ? \" < > |\n" +
+                "7. FULL TRANSLATION for every file - " + fullIdRule(lang) + "\n" +
+                "8. OUTPUT FORMAT: return ONLY a JSON array with exactly one object for every input `i`:\n" +
+                "[{\"i\":1,\"seriesKey\":\"night-date-in-tokyo\",\"title\":\"${lang.exampleTitle}\",\"partLabel\":\"${lang.firstPart}\",\"partOrder\":1,\"full_id\":\"${lang.exampleFullTitle}\"}]"
         }
-        return "Kamu adalah pakar perapi nama file video cloud storage.\n" +
-            "Analisis daftar video pada batch ini sekaligus agar penamaan konsisten lintas file.\n" +
-            "Bersihkan tag situs spam (contoh: [situs.com], hhd800.com@, 【...】, domain iklan, promo Telegram/QQ, karakter acak).\n" +
-            "Format target: $preset\n" + noteLine +
-            "ATURAN KETAT:\n" +
-            "1. WAJIB pertahankan ekstensi video asli persis sama (.mp4, .mkv, dll).\n" +
-            "2. Jangan gunakan karakter ilegal nama file: \\ / : * ? \" < > |\n" +
-            "3. Jangan pernah menghasilkan dua nama file yang sama persis.\n" +
-            "4. TERJEMAHAN PENUH (`full_id`): sertakan terjemahan LENGKAP dan natural Bahasa Indonesia dari judul asli (tanpa ekstensi atau domain iklan).\n" +
-            "5. Kembalikan HANYA JSON array berisi objek: [{\"i\":1,\"newName\":\"...\",\"full_id\":\"...\"}] sesuai semua indeks `i` input."
+        return "You are an expert at cleaning up video file names in cloud storage.\n" +
+            "Analyze the whole batch at once so naming stays consistent across files.\n" +
+            "Remove spam site tags (e.g. [site.com], hhd800.com@, 【...】, ad domains, Telegram/QQ promos, random characters).\n" +
+            "Target format: ${formatOf(preset)}\n" + langLine + noteLine +
+            "STRICT RULES:\n" +
+            "1. Keep the original video extension exactly (.mp4, .mkv, etc).\n" +
+            "2. Never use these characters in file names: \\ / : * ? \" < > |\n" +
+            "3. Never produce two identical file names.\n" +
+            "4. FULL TRANSLATION - " + fullIdRule(lang) + "\n" +
+            "5. Return ONLY a JSON array of objects [{\"i\":1,\"newName\":\"...\",\"full_id\":\"...\"}] covering every input `i`."
+    }
+
+    /** Instruksi pengguna menjadi prioritas utama; bahasa aplikasi hanya bawaan bila instruksi tidak menentukannya. */
+    private fun buildCustomPrompt(notes: String, lang: AiOutputLanguage): String {
+        val instructions = notes.ifBlank { "Clean up each name: remove spam site tags, ad domains and random characters." }
+        return "You rename video files in cloud storage according to the user's instructions.\n" +
+            "USER INSTRUCTIONS (HIGHEST PRIORITY - follow them exactly, including any language, style or format they ask for):\n" +
+            "$instructions\n\n" +
+            "DEFAULTS, only where the user instructions say nothing about it:\n" +
+            "- Write new names in ${lang.promptName}.\n" +
+            "- " + fullIdRule(lang) + "\n\n" +
+            "TECHNICAL REQUIREMENTS:\n" +
+            "1. Keep the original video extension exactly.\n" +
+            "2. Never use these characters in file names: \\ / : * ? \" < > |\n" +
+            "3. Never produce two identical file names.\n" +
+            "4. Return ONLY a JSON array of objects [{\"i\":1,\"newName\":\"...\",\"full_id\":\"...\"}] covering every input `i`."
     }
 
     private fun failedEntry(v: PikPakDriveItem, error: String) =
@@ -452,7 +500,8 @@ object SmartRenamer {
         targets: List<PikPakDriveItem>,
         answers: Map<Int, JSONObject>,
         errors: Map<Int, String>,
-        missingError: String
+        missingError: String,
+        lang: AiOutputLanguage
     ): List<Entry> {
         if (preset != SERIES_PRESET) {
             return targets.mapIndexed { idx, v ->
@@ -494,10 +543,9 @@ object SmartRenamer {
                 if (d.label.isNotBlank()) {
                     var part = d.label.removePrefix("(").removeSuffix(")").trim()
                     part = when {
-                        Regex("awal|前編|前篇", RegexOption.IGNORE_CASE).containsMatchIn(part) -> "1 - Bagian Awal"
-                        Regex("akhir|後編|後篇", RegexOption.IGNORE_CASE).containsMatchIn(part) -> "2 - Bagian Akhir"
-                        part.startsWith("Bagian", ignoreCase = true) -> part
-                        else -> "Bagian ${Regex("\\d{1,3}").find(part)?.value?.toInt() ?: part}"
+                        Regex("awal|first|beginning|前編|前篇", RegexOption.IGNORE_CASE).containsMatchIn(part) -> lang.firstPart
+                        Regex("akhir|final|last|ending|後編|後篇", RegexOption.IGNORE_CASE).containsMatchIn(part) -> lang.finalPart
+                        else -> Regex("\\d{1,3}").find(part)?.let { lang.numberedPart(it.value.toInt().toString()) } ?: part
                     }
                     base = "$canonical - (${sanitize(part)})"
                 }
@@ -507,9 +555,9 @@ object SmartRenamer {
                 val pad = if (sorted.size >= 10) 2 else 1
                 sorted.forEachIndexed { pos, d ->
                     val part = when {
-                        sorted.size == 2 && pos == 0 -> "1 - Bagian Awal"
-                        sorted.size == 2 -> "2 - Bagian Akhir"
-                        else -> "Bagian ${(pos + 1).toString().padStart(pad, '0')}"
+                        sorted.size == 2 && pos == 0 -> lang.firstPart
+                        sorted.size == 2 -> lang.finalPart
+                        else -> lang.numberedPart((pos + 1).toString().padStart(pad, '0'))
                     }
                     out.add(
                         Entry(

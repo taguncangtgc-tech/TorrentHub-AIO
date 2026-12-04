@@ -24,11 +24,11 @@ fun PikPakRenamerPane(vm: AppViewModel, hub: PikPakAiHub) {
 
     val presets = listOf(
         SmartRenamer.SERIES_PRESET to stringResource(R.string.aihub_preset_series),
-        "[KODE] Judul Bersih" to stringResource(R.string.aihub_preset_bracket),
-        "KODE - Judul Bersih" to stringResource(R.string.aihub_preset_dash),
-        "KODE saja huruf besar (misal SSIS-001.mp4)" to stringResource(R.string.aihub_preset_code),
-        "Hapus tag situs spam, domain iklan & karakter acak saja" to stringResource(R.string.aihub_preset_clean),
-        "Kustom sesuai instruksi tambahan" to stringResource(R.string.aihub_preset_custom)
+        SmartRenamer.BRACKET_PRESET to stringResource(R.string.aihub_preset_bracket),
+        SmartRenamer.DASH_PRESET to stringResource(R.string.aihub_preset_dash),
+        SmartRenamer.CODE_PRESET to stringResource(R.string.aihub_preset_code),
+        SmartRenamer.CLEAN_PRESET to stringResource(R.string.aihub_preset_clean),
+        SmartRenamer.CUSTOM_PRESET to stringResource(R.string.aihub_preset_custom)
     )
 
     LazyColumn(

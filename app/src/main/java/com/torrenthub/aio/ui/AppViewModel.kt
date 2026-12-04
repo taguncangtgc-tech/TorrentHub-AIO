@@ -310,14 +310,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         rssSearchFilter = ""
 
-        browserCurrentUrl = "https://www.google.com"
-        browserPageTitle = ""
-        browserSelectedQuery = ""
-        browserCanGoBack = false
-        browserCanGoForward = false
-
         settings.clearPersistedSearchAndBrowserHistory(blocking = blockingPrefs)
-        AppSecurityHelper.clearWebViewSessionAndHistory(getApplication(), webView)
+        AppSecurityHelper.clearWebViewSessionAndHistory(getApplication(), webView ?: browserTabs.active.holder.webView)
+        browserTabs.closeAll()
 
         if (!silent) {
             emitToast(str(R.string.toast_history_cleared))
@@ -482,12 +477,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* =====================================================================
      * TAB 4: BUILT-IN BROWSER + TAMPERMONKEY USERSCRIPT ENGINE
      * ===================================================================== */
-    var browserCurrentUrl by mutableStateOf(settings.browserLastUrl)
-    var browserPageTitle by mutableStateOf("")
-    var browserIsLoading by mutableStateOf(false)
-    var browserProgress by mutableIntStateOf(0)
-    var browserCanGoBack by mutableStateOf(false)
-    var browserCanGoForward by mutableStateOf(false)
+    val browserTabs = BrowserTabsState(
+        this,
+        if (settings.autoClearOnExit) BROWSER_HOME_URL else settings.browserLastUrl
+    )
+    val browserCurrentUrl: String get() = browserTabs.active.url
     var browserAdShieldEnabled by mutableStateOf(settings.browserAdShieldEnabled)
     var browserAntiPopupStrict by mutableStateOf(settings.browserAntiPopupStrict)
         private set
@@ -499,8 +493,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val browserBookmarks = mutableStateListOf<BrowserBookmark>()
     val installedUserscripts = mutableStateListOf<UserscriptItem>()
     var userscriptRevision by mutableIntStateOf(0)
-    val activePageScriptNames = mutableStateListOf<String>()
-    val activePageMenuCommands = mutableStateListOf<UserscriptMenuCmd>()
+    val activePageScriptNames: List<String> get() = browserTabs.active.activeScriptNames
+    val activePageMenuCommands: List<UserscriptMenuCmd> get() = browserTabs.active.menuCommands
 
     /* =====================================================================
      * PHASE 4: DOWNLOAD MANAGER, CUSTOM TRACKER LIST & RSS MONITOR
@@ -560,7 +554,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         SubtitleRepository.initDiskCache(app)
         HttpClient.applyDohProvider(dohProvider)
         if (autoClearOnExit) {
-            browserCurrentUrl = "https://www.google.com"
             settings.clearPersistedSearchAndBrowserHistory(blocking = false)
         }
         syncFormattersTrackerConfig()
@@ -1897,9 +1890,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /* =====================================================================
      * BROWSER & TAMPERMONKEY USERSCRIPT ACTIONS
      * ===================================================================== */
-    fun saveBrowserLastUrl(url: String) {
+    fun saveBrowserTabUrl(tab: BrowserTab, url: String) {
         if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
-            browserCurrentUrl = url
+            tab.url = url
+            if (tab.id == browserTabs.activeId) persistBrowserUrl(url)
+        }
+    }
+
+    /** Hanya URL tab aktif yang dipulihkan saat aplikasi dibuka lagi. */
+    fun persistBrowserUrl(url: String) {
+        if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
             settings.setBrowserLastUrl(url)
         }
     }
@@ -1915,14 +1915,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.setBrowserAntiPopupStrict(enabled)
     }
 
-    fun incrementBlockedAds(delta: Int = 1) {
-        if (delta <= 0) return
-        browserBlockedAdsCount += delta
+    /** Menambah hitungan tab asal dan total keseluruhan (ditampilkan di pengaturan). */
+    fun incrementBlockedAds(tab: BrowserTab) {
+        tab.blockedAdsCount++
+        browserBlockedAdsCount++
         settings.setBrowserBlockedAdsTotal(browserBlockedAdsCount.toLong())
     }
 
     fun resetBlockedAdsCount() {
         browserBlockedAdsCount = 0
+        browserTabs.tabs.forEach { it.blockedAdsCount = 0 }
         settings.setBrowserBlockedAdsTotal(0L)
     }
 
@@ -2793,6 +2795,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         closePlayer()
+        browserTabs.destroyAll()
         if (autoClearOnExit) {
             settings.clearPersistedSearchAndBrowserHistory(blocking = false)
         }

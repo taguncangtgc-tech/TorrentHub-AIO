@@ -32,7 +32,7 @@ Tidak ada tes otomatis; verifikasi = kompilasi + uji manual di perangkat.
 | Kotlin + plugin Compose | 2.0.21 |
 | `namespace` / `applicationId` | `com.torrenthub.aio` |
 | `compileSdk` / `targetSdk` / `minSdk` | 35 / 35 / 26 |
-| `versionName` / `versionCode` | 1.5.0 / 7 |
+| `versionName` / `versionCode` | 1.5.1 / 8 |
 | JVM target | 17 |
 | Release | R8 minify + shrink resources; signing dari `keystore.properties`, jatuh ke debug key bila tidak ada |
 | `gradle.properties` | `-Xmx2560m`, AndroidX, `nonTransitiveRClass` |
@@ -66,14 +66,16 @@ Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-
 | Urutan | `currentTab` | Composable | Berkas |
 |---|---|---|---|
 | 1 | 0 | `TorrentScreen` (+ `RssMonitorSection`) | `TorrentScreen.kt`, `RssMonitorSection.kt` |
-| 2 | 4 | `BrowserScreen` | `BrowserScreen.kt` |
+| 2 | 4 | `BrowserScreen` (multi-tab) | `BrowserScreen.kt` (WebView per tab), `BrowserTabs.kt` (state), `BrowserTabsUi.kt` |
 | 3 | 1 | `SubtitleScreen` | `SubtitleScreen.kt` |
 | 4 | 2 | `GeminiScreen` | `GeminiScreen.kt` |
 | 5 | 3 | `PikPakScreen` (akun) + `PikPakTasksSection` (kirim magnet, pantau tugas) + `PikPakFileBrowser` (browser My Drive) | `PikPakScreen.kt`, `PikPakTasksSection.kt`, `PikPakFileBrowser.kt` |
 
+Browser multi-tab: `AppViewModel.browserTabs` menyimpan daftar tab beserta `BrowserWebViewHolder` (cache WebView, dibungkus `MutableContextWrapper`). `webView.destroy()` dipanggil saat tab ditutup; saat shell dilepas WebView hanya dipisahkan dari Activity.
+
 Pemutar video internal (Media3) adalah overlay layar penuh: `PlayerScreen.kt` (video, gestur, kontrol), `PlayerSheets.kt` (kualitas, pengaturan, subtitle), `PlayerSession.kt` (ExoPlayer dan state, disimpan di `AppViewModel.playerSession`); dibuka lewat `vm.openPlayer(item)`. Parser cue di `util/SubtitleCues.kt`. `MainActivity` menangani rotasi sendiri (`configChanges`).
 
-AI Hub PikPak (dibuka dari toolbar browser file): `PikPakAiHubScreen.kt` + pane `PikPakRenamerPane.kt`, `PikPakOrganizePane.kt`, `PikPakDuplicatePane.kt`; state di `PikPakAiHub.kt` dan `PikPak{Renamer,Organize,Duplicate}State.kt` (`AppViewModel.pikpakAiHub`). Semua operasi tulis lewat pratinjau + konfirmasi; AI memakai API key dari tab penerjemah.
+AI Hub PikPak (dibuka dari toolbar browser file): `PikPakAiHubScreen.kt` + pane `PikPakRenamerPane.kt`, `PikPakOrganizePane.kt`, `PikPakDuplicatePane.kt`; state di `PikPakAiHub.kt` dan `PikPak{Renamer,Organize,Duplicate}State.kt` (`AppViewModel.pikpakAiHub`). Semua operasi tulis lewat pratinjau + konfirmasi; AI memakai API key dari tab penerjemah. Bahasa hasil AI mengikuti `hub.outputLanguage` (Auto = bahasa aplikasi; `util/AiOutputLanguage.kt`); prompt tidak boleh mengunci satu bahasa, dan pada mode Kustom instruksi pengguna menjadi prioritas.
 
 Overlay: `AppLockScreen`, `SettingsDialog`, `DownloadManagerDialog`, `SubtitleEditorDialog`. Tema di `AppTheme.kt`.
 

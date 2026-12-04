@@ -74,7 +74,6 @@ import androidx.lifecycle.ViewModelProvider
 
 class MainActivity : ComponentActivity() {
 
-    private var activeBrowserHolder: BrowserWebViewHolder? = null
     private var backgroundedAtMs: Long = 0L
 
     override fun attachBaseContext(newBase: Context) {
@@ -120,7 +119,6 @@ class MainActivity : ComponentActivity() {
         if (isFinishing) {
             performExitAutoClearIfEnabled()
         }
-        activeBrowserHolder = null
         super.onDestroy()
     }
 
@@ -130,13 +128,13 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 val vm = ViewModelProvider(this)[AppViewModel::class.java]
                 vm.clearSearchAndBrowserHistoryNow(
-                    webView = activeBrowserHolder?.webView,
+                    webView = vm.browserTabs.active.holder.webView,
                     silent = true,
                     blockingPrefs = true
                 )
             }.onFailure {
                 repo.clearPersistedSearchAndBrowserHistory(blocking = true)
-                AppSecurityHelper.clearWebViewSessionAndHistory(applicationContext, activeBrowserHolder?.webView)
+                AppSecurityHelper.clearWebViewSessionAndHistory(applicationContext, null)
             }
         }
     }
@@ -199,10 +197,7 @@ class MainActivity : ComponentActivity() {
                             onExitApp = { activity.finish() }
                         )
                     } else {
-                        MainAppShell(
-                            vm = vm,
-                            onBrowserHolderBound = { activeBrowserHolder = it }
-                        )
+                        MainAppShell(vm = vm)
                     }
                 }
             }
@@ -290,14 +285,10 @@ private fun PageWithHeader(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainAppShell(
-    vm: AppViewModel = viewModel(),
-    onBrowserHolderBound: (BrowserWebViewHolder?) -> Unit = {}
-) {
+fun MainAppShell(vm: AppViewModel = viewModel()) {
     val p = AppTheme.palette
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val browserHolder = remember { BrowserWebViewHolder() }
     val focusManager = LocalFocusManager.current
     val pagerState = rememberPagerState(
         initialPage = tabToPage(vm.currentTab),
@@ -307,16 +298,10 @@ fun MainAppShell(
     var lastSyncedPage by remember { mutableIntStateOf(pagerState.currentPage) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
 
-    DisposableEffect(browserHolder) {
-        onBrowserHolderBound(browserHolder)
-        onDispose {
-            onBrowserHolderBound(null)
-            browserHolder.destroy()
-        }
-    }
-
-    LaunchedEffect(vm.browserTabSwipeEnabled) {
-        browserHolder.allowTabSwipe = vm.browserTabSwipeEnabled
+    // Tab Browser hidup di ViewModel; saat shell dilepas WebView hanya dipisahkan dari Activity
+    DisposableEffect(Unit) {
+        val appContext = context.applicationContext
+        onDispose { vm.browserTabs.detachFromActivity(appContext) }
     }
 
     LaunchedEffect(Unit) {
@@ -487,7 +472,7 @@ fun MainAppShell(
                             .background(p.barSurface)
                     )
                     Box(modifier = Modifier.weight(1f)) {
-                        BrowserScreen(vm = vm, holder = browserHolder, isActive = vm.currentTab == 4)
+                        BrowserScreen(vm = vm, isActive = vm.currentTab == 4)
                     }
                 }
                 1 -> PageWithHeader(
@@ -527,10 +512,8 @@ fun MainAppShell(
     if (vm.showSettingsDialog) {
         SettingsDialog(
             vm = vm,
-            activeWebView = browserHolder.webView,
-            onClearHistoryRequested = {
-                vm.clearSearchAndBrowserHistoryNow(webView = browserHolder.webView)
-            },
+            activeWebView = vm.browserTabs.active.holder.webView,
+            onClearHistoryRequested = { vm.clearSearchAndBrowserHistoryNow() },
             onDismiss = { vm.showSettingsDialog = false }
         )
     }

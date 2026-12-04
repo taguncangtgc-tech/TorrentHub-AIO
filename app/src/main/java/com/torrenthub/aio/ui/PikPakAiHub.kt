@@ -13,6 +13,7 @@ import com.torrenthub.aio.data.GeminiEngine
 import com.torrenthub.aio.data.PikPakClient
 import com.torrenthub.aio.model.PikPakDriveItem
 import com.torrenthub.aio.model.TranslationProvider
+import com.torrenthub.aio.util.AiOutputLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -24,6 +25,7 @@ data class HubConfirm(val message: String, val onYes: () -> Unit)
 const val PIKPAK_SAFE_DELAY_MS = 400L
 private const val MOVE_BATCH_SIZE = 50
 const val DUP_FOLDER_NAME = "_Duplikat"
+const val TARGET_LANGUAGE_AUTO = "auto"
 
 /** State AI Hub PikPak (Smart Renamer, Auto-Organize, Cek Duplikat). Disimpan di [AppViewModel]. */
 class PikPakAiHub(val vm: AppViewModel, context: Context) {
@@ -56,6 +58,18 @@ class PikPakAiHub(val vm: AppViewModel, context: Context) {
     var fallbackModel by mutableStateOf(prefs.getString("fallback_${provider.id}", "").orEmpty())
         private set
     val availableModels = mutableStateListOf<String>()
+
+    /** "auto" (ikut bahasa aplikasi), "en", atau "id". */
+    var targetLanguage by mutableStateOf(prefs.getString("target_language", null) ?: TARGET_LANGUAGE_AUTO)
+        private set
+
+    val outputLanguage: AiOutputLanguage
+        get() = AiOutputLanguage.fromCode(if (targetLanguage == TARGET_LANGUAGE_AUTO) vm.appLanguage.code else targetLanguage)
+
+    fun selectTargetLanguage(value: String) {
+        targetLanguage = value
+        prefs.edit().putString("target_language", value).apply()
+    }
 
     val renamer = PikPakRenamerState(this, prefs)
     val organize = PikPakOrganizeState(this)

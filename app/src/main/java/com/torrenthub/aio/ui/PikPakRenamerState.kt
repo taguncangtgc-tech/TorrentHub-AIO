@@ -27,6 +27,8 @@ class PikPakRenamerState(private val hub: PikPakAiHub, private val prefs: Shared
     var originName by mutableStateOf("")
         private set
     private var folderItems: List<PikPakDriveItem> = emptyList()
+    /** Preset, bahasa, dan instruksi analisis terakhir; hasil dari pengaturan lain tidak dipakai ulang. */
+    private var analyzedWith = ""
     val undoStack = mutableStateListOf<List<Rename>>()
 
     var preset by mutableStateOf(prefs.getString("preset", null) ?: SmartRenamer.SERIES_PRESET)
@@ -48,6 +50,7 @@ class PikPakRenamerState(private val hub: PikPakAiHub, private val prefs: Shared
         rows.clear()
         undoStack.clear()
         folderItems = emptyList()
+        analyzedWith = ""
         originId = ""
         originName = ""
     }
@@ -131,6 +134,10 @@ class PikPakRenamerState(private val hub: PikPakAiHub, private val prefs: Shared
             val fallback = hub.fallbackModel.trim().takeIf { it.isNotEmpty() && it != primary.model }?.let { hub.aiConfig(it) }
             val activePreset = preset
             val series = activePreset == SmartRenamer.SERIES_PRESET
+            val lang = hub.outputLanguage
+            val userNotes = notes.trim()
+            val settingsKey = "$activePreset|${lang.code}|$userNotes"
+            val sameSettings = analyzedWith.isEmpty() || settingsKey == analyzedWith
             val sameFolder = folder == originId
 
             val items = if (retryOnly && sameFolder && folderItems.isNotEmpty()) folderItems else {
@@ -151,13 +158,15 @@ class PikPakRenamerState(private val hub: PikPakAiHub, private val prefs: Shared
                 val done = prev?.status == RowStatus.DONE
                 val ready = prev != null && prev.status == RowStatus.PENDING && prev.changed && prev.oldName == v.name
                 when {
-                    (retryOnly || skipClean) && prev != null && (done || ready) -> preserved.add(
+                    prev != null && ((done && (retryOnly || skipClean)) || (ready && (retryOnly || (skipClean && sameSettings)))) -> preserved.add(
                         SmartRenamer.Entry(
                             v, prev.newName, prev.rawName, prev.fullId, prev.seriesKey, prev.seriesSize,
                             prev.status, prev.error, prev.checked
                         )
                     )
-                    !retryOnly && skipClean && SmartRenamer.isAlreadyCleanIndonesian(v.name) -> preserved.add(
+                    // Instruksi kustom bisa meminta apa saja, jadi tidak ada nama yang dianggap sudah rapi
+                    !retryOnly && skipClean && activePreset != SmartRenamer.CUSTOM_PRESET &&
+                        SmartRenamer.isAlreadyClean(v.name, lang) -> preserved.add(
                         SmartRenamer.Entry(
                             v, v.name, prev?.rawName ?: v.name, prev?.fullId.orEmpty(),
                             SmartRenamer.seriesKeyOf(SmartRenamer.cleanSeriesTitle(v.name)), checked = false
@@ -191,7 +200,7 @@ class PikPakRenamerState(private val hub: PikPakAiHub, private val prefs: Shared
                 hub.percent(done, targets.size)
                 val payload = JSONArray()
                 batch.forEach { payload.put(JSONObject().put("i", indexById.getValue(it.id) + 1).put("name", it.name)) }
-                val prompt = SmartRenamer.buildPrompt(activePreset, notes.trim(), hints.values.toList())
+                val prompt = SmartRenamer.buildPrompt(activePreset, userNotes, hints.values.toList(), lang)
 
                 var result = runBatch(primary, prompt, payload.toString(), fallback != null)
                 if (result.answers == null && fallback != null) {
@@ -235,11 +244,12 @@ class PikPakRenamerState(private val hub: PikPakAiHub, private val prefs: Shared
 
             val cmp = SmartRenamer.nameComparator()
             val entries = (preserved + SmartRenamer.resolve(
-                activePreset, targets, answers, errors, hub.vm.str(R.string.aihub_err_no_answer)
+                activePreset, targets, answers, errors, hub.vm.str(R.string.aihub_err_no_answer), lang
             )).sortedWith { a, b -> cmp.compare(a.newName, b.newName) }
             folderItems = items
             originId = folder
             originName = name
+            analyzedWith = settingsKey
             publish(SmartRenamer.enforceUnique(SmartRenamer.buildRows(entries, collected), items))
             if (failedBatches > 0) {
                 hub.report(R.string.aihub_ren_partial, batches.size - failedBatches, batches.size, errors.values.first())

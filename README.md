@@ -1,11 +1,20 @@
-# 🧲 TorrentHub AIO v1.4.0
+# 🧲 TorrentHub AIO v1.5.0
 
 ![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026--35)-3DDC84?logo=android&logoColor=white)
-![Version](https://img.shields.io/badge/Release-v1.4.0-2563EB)
+![Version](https://img.shields.io/badge/Release-v1.5.0-2563EB)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21%20%2B%20Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
 ![UI Language](https://img.shields.io/badge/UI-Indonesia%20%7C%20English-0D9488)
 
 **TorrentHub AIO (All-In-One)** adalah aplikasi ekosistem media Android modern berbasis **Jetpack Compose** yang menyatukan pencarian torrent multi-situs, integrasi cloud & streaming instan **PikPak**, pencarian serta editor subtitle multi-sumber, penerjemah subtitle berbasis **AI & Multi-API**, peramban internal berfitur **Ad-Blocker + Tampermonkey Userscript**, **RSS Monitor**, hingga fitur privasi tingkat lanjut (**DNS-over-HTTPS**, **App Lock PIN/Biometrik**, & **Mode Samaran**) dalam satu aplikasi ringan.
+
+---
+
+## ✨ Yang Baru di v1.5.0
+
+- **📂 Browser File PikPak Native:** Jelajahi *My Drive* dengan breadcrumb, daftar berhalaman, thumbnail, durasi, saringan nama, dan pengurutan; putar, salin link, unduh, cari subtitle, atau kirim ke penerjemah langsung dari menu file.
+- **▶️ Pemutar Video Internal (Media3):** Pilihan kualitas stream, gestur kecerahan/volume/seek, tahan untuk 2x, kunci layar, kecepatan putar, dan trek audio. Subtitle dari folder PikPak, trek tertanam, pencarian online, atau file lokal, lengkap dengan geser waktu, gaya teks, dan terjemahan.
+- **🧲 Tugas Cloud PikPak:** Tempel magnet, ed2k, atau infohash, pantau progres otomatis, lalu buka hasilnya. Dialog WhatsLink kini menampilkan nama torrent dan tombol *Kirim ke PikPak*.
+- **🤖 AI Hub PikPak:** *Smart Renamer* (pratinjau yang bisa diedit dan *undo*), *Auto-Organize* ke folder, serta *Cek Duplikat* lewat sidik jari thumbnail, durasi, dan nama.
 
 ---
 
@@ -63,9 +72,9 @@
 
 ## 📲 Instalasi
 
-1. Buka halaman [**Releases**](https://github.com/taguncangtgc-tech/TorrentHub-AIO/releases/latest) dan unduh file **`TorrentHub-AIO-v1.4.0.apk`** (juga tersedia di root repositori ini).
+1. Unduh file [**`TorrentHub-AIO-v1.5.0.apk`**](TorrentHub-AIO-v1.5.0.apk) dari root repositori ini (rilis lain ada di halaman [**Releases**](https://github.com/taguncangtgc-tech/TorrentHub-AIO/releases)).
 2. Buka file APK di perangkat Android (**Android 8.0 / API 26** ke atas) dan izinkan pemasangan dari sumber tepercaya jika diminta.
-3. *(Catatan Pembaruan)*: Rilis resmi `v1.4.0` telah dioptimalkan menggunakan R8 dan ditandatangani dengan sertifikat rilis khusus. Jika perangkat Anda sebelumnya memasang versi pengembangan awal (`v1.0`–`v1.2.1`) yang ditandatangani dengan kunci debug, cadangkan pengaturan Anda terlebih dahulu atau copot versi lama sebelum memasang `v1.4.0`.
+3. *(Catatan Pembaruan)*: Rilis `v1.5.0` dioptimalkan menggunakan R8 dan ditandatangani dengan sertifikat rilis yang sama dengan `v1.4.0`. Jika perangkat Anda sebelumnya memasang versi pengembangan awal (`v1.0`–`v1.2.1`) yang ditandatangani dengan kunci debug, cadangkan pengaturan Anda terlebih dahulu atau copot versi lama sebelum memasang `v1.5.0`.
 
 ---
 
@@ -90,6 +99,7 @@ gradle assembleRelease
 
 ## 📝 Riwayat Versi Singkat
 
+- **v1.5.0** — Browser file PikPak native, pemutar video internal Media3, tugas Cloud (kirim magnet & pantau), dan AI Hub PikPak (Smart Renamer, Auto-Organize, Cek Duplikat).
 - **v1.4.0** — Pembaruan besar ekosistem: UI 2 Bahasa (ID/EN) & 17 bahasa target subtitle, tema Light/Dark/AMOLED, Stream Magnet & Quick Stream PikPak, Multi-Sumber Subtitle + Editor UTF-8/Delay + Auto-Pairing SAF, Multi-API Penerjemah (Google Translate Gratis, Gemini, DeepL, OpenAI), Ad-Blocker Browser, Download Manager Internal, Custom Tracker List & Magnet Builder, RSS Monitor, DNS-over-HTTPS (Cloudflare/Google/Quad9), App Lock PIN/Biometrik & Mode Samaran, Backup/Restore JSON, serta Manajemen Cache & optimasi rilis R8.
 - **v1.3.0** — Perbaikan stabilitas, sinkronisasi sesi PikPak, dan navigasi *swipe* antar-tab.
 - **v1.2.1 / v1.2.0** — Integrasi Browser internal dengan mesin Userscript Tampermonkey & deteksi kode halaman.

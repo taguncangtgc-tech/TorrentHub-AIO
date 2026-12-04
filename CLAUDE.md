@@ -32,7 +32,7 @@ Tidak ada tes otomatis; verifikasi = kompilasi + uji manual di perangkat.
 | Kotlin + plugin Compose | 2.0.21 |
 | `namespace` / `applicationId` | `com.torrenthub.aio` |
 | `compileSdk` / `targetSdk` / `minSdk` | 35 / 35 / 26 |
-| `versionName` / `versionCode` | 1.4.0 / 6 |
+| `versionName` / `versionCode` | 1.5.0 / 7 |
 | JVM target | 17 |
 | Release | R8 minify + shrink resources; signing dari `keystore.properties`, jatuh ke debug key bila tidak ada |
 | `gradle.properties` | `-Xmx2560m`, AndroidX, `nonTransitiveRClass` |

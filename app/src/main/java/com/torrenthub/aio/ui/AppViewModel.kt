@@ -61,6 +61,7 @@ import com.torrenthub.aio.util.StorageManagerHelper
 import com.torrenthub.aio.util.StorageUsageInfo
 import com.torrenthub.aio.util.TrackerManager
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -450,6 +451,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var pikpakSubTab by mutableIntStateOf(0)
     var isLoadingPikPakTasks by mutableStateOf(false)
     val pikpakTasks = mutableStateListOf<PikPakTaskInfo>()
+    var pikpakTasksError by mutableStateOf<String?>(null)
+        private set
+    var busyPikPakTaskId by mutableStateOf<String?>(null)
+        private set
+    private var pikpakTasksJob: Job? = null
+    private var pikpakTasksRefreshQueued = false
 
     val pikpakBrowserStack = mutableStateListOf<Pair<String, String>>()
     val currentPikPakFolderId: String
@@ -1385,14 +1392,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logoutPikPak() {
+        pikpakTasksJob?.cancel()
         savePikPakCreds(PikPakCredentials())
         pikpakTasks.clear()
+        pikpakTasksError = null
         resetPikPakDirectoryState()
         pikpakBrowserStack.clear()
         emitToast(str(R.string.toast_pikpak_logged_out))
     }
 
-    fun sendMagnetsToPikPak(magnets: List<String>) {
+    fun sendMagnetsToPikPak(magnets: List<String>, onAllSent: () -> Unit = {}) {
         if (!pikpakCreds.isLoggedIn) {
             emitToast(str(R.string.toast_pikpak_login_first))
             currentTab = 3
@@ -1404,26 +1413,68 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             emitToast(str(R.string.toast_pikpak_sending_magnets, enrichedMagnets.size))
             val res = PikPakClient.sendMagnetsToCloud(enrichedMagnets, pikpakCreds)
             res.updatedCreds?.let { savePikPakCreds(it) }
+            if (res.addedCount > 0) refreshPikPakTasks()
             if (res.ok) {
                 emitToast(str(R.string.toast_pikpak_magnets_sent, res.addedCount, pikpakCreds.targetFolderName))
-                refreshPikPakTasks()
+                onAllSent()
             } else {
                 emitToast(str(R.string.toast_pikpak_magnets_failed, res.addedCount, enrichedMagnets.size, res.errorMessage))
             }
         }
     }
 
-    fun refreshPikPakTasks() {
+    /** Hanya satu request berjalan; permintaan yang masuk saat sibuk diulang sesudahnya. */
+    fun refreshPikPakTasks(silent: Boolean = false) {
         if (!pikpakCreds.isLoggedIn) return
-        viewModelScope.launch {
-            isLoadingPikPakTasks = true
+        if (!silent) isLoadingPikPakTasks = true
+        if (pikpakTasksJob?.isActive == true) {
+            if (!silent) pikpakTasksRefreshQueued = true
+            return
+        }
+        pikpakTasksJob = viewModelScope.launch {
             try {
-                val list = PikPakClient.listRecentOfflineTasks(pikpakCreds)
-                pikpakTasks.clear()
-                pikpakTasks.addAll(list)
-            } catch (_: Exception) {
+                do {
+                    pikpakTasksRefreshQueued = false
+                    try {
+                        val list = PikPakClient.listRecentOfflineTasks(pikpakCreds, ::applyPikPakSession)
+                        if (!pikpakCreds.isLoggedIn) break
+                        pikpakTasks.clear()
+                        pikpakTasks.addAll(list)
+                        pikpakTasksError = null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        pikpakTasksError = e.message ?: "Error"
+                    }
+                } while (pikpakTasksRefreshQueued)
             } finally {
                 isLoadingPikPakTasks = false
+            }
+        }
+    }
+
+    /** Folder hasil dibuka di browser My Drive, video langsung diputar. */
+    fun openPikPakTaskResult(task: PikPakTaskInfo) {
+        if (task.fileId.isBlank() || busyPikPakTaskId != null) return
+        viewModelScope.launch {
+            busyPikPakTaskId = task.id
+            try {
+                val item = PikPakClient.getDriveItem(task.fileId, pikpakCreds, ::applyPikPakSession)
+                when {
+                    item.isFolder -> {
+                        pikpakBrowserStack.clear()
+                        pikpakSubTab = 0
+                        openPikPakSubfolder(item)
+                    }
+                    item.isVideo -> openPlayer(item)
+                    else -> emitToast(str(R.string.toast_pikpak_task_not_video, item.name))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emitToast("❌ ${e.message}")
+            } finally {
+                busyPikPakTaskId = null
             }
         }
     }

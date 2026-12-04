@@ -232,71 +232,7 @@ fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
         ) {
             header()
             if (creds.isLoggedIn) {
-                // Card 2B: Recent Cloud Download Tasks
-                Surface(color = p.cardSurface, shape = RoundedCornerShape(12.dp), border = p.cardBorder) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(stringResource(R.string.pikpak_tasks_title), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = p.textPrimary)
-                            IconButton(onClick = { vm.refreshPikPakTasks() }) {
-                                if (vm.isLoadingPikPakTasks) {
-                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_refresh), tint = p.textPrimary)
-                                }
-                            }
-                        }
-
-                        if (vm.pikpakTasks.isEmpty()) {
-                            Text(
-                                stringResource(R.string.pikpak_tasks_empty),
-                                fontSize = 12.sp,
-                                color = p.textMuted
-                            )
-                        } else {
-                            val rowBorder = if (p.isLight || p.isAmoled) BorderStroke(1.dp, p.borderColor) else null
-                            vm.pikpakTasks.forEach { task ->
-                                Surface(color = p.subCardSurface, shape = RoundedCornerShape(8.dp), border = rowBorder) {
-                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            task.name,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.5.sp,
-                                            color = p.textPrimary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = "${task.phase} · ${task.progress}%",
-                                                fontSize = 11.sp,
-                                                color = if (task.phase == "COMPLETE") p.accentGreen else p.accentBlue,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = Formatters.formatBytes(task.fileSize),
-                                                fontSize = 11.sp,
-                                                color = p.textMuted
-                                            )
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { (task.progress / 100f).coerceIn(0f, 1f) },
-                                            modifier = Modifier.fillMaxWidth().height(4.dp),
-                                            color = if (task.phase == "COMPLETE") Color(0xFF22C55E) else Color(0xFF0284C7),
-                                            trackColor = p.chipBg
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                PikPakTasksSection(vm = vm, isScreenActive = isActive)
             }
         }
     }

@@ -69,6 +69,18 @@ object Formatters {
         return ""
     }
 
+    /** Ambil semua tautan magnet/ed2k dari teks tempelan; baris berisi infohash 40 hex juga diterima. */
+    fun extractDownloadLinks(text: String): List<String> {
+        val links = Regex("magnet:\\?[^\\s\"'<>]+|ed2k://\\|file\\|[^\\r\\n]+?\\|/", RegexOption.IGNORE_CASE)
+            .findAll(text).map { it.value }.toList()
+        val bareHashes = text.lineSequence()
+            .map { it.trim() }
+            .filter { Regex("^[a-fA-F0-9]{40}$").matches(it) }
+            .map { buildMagnet(it) }
+            .toList()
+        return (links + bareHashes).distinctBy { extractInfoHash(it).ifBlank { it } }
+    }
+
     fun buildMagnet(hashOrLink: String, title: String = ""): String {
         val raw = hashOrLink.trim()
         if (raw.startsWith("ed2k:", ignoreCase = true)) {

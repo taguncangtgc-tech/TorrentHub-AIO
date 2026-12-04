@@ -68,7 +68,7 @@ Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-
 | 2 | 4 | `BrowserScreen` | `BrowserScreen.kt` |
 | 3 | 1 | `SubtitleScreen` | `SubtitleScreen.kt` |
 | 4 | 2 | `GeminiScreen` | `GeminiScreen.kt` |
-| 5 | 3 | `PikPakScreen` (akun, tugas cloud) + `PikPakFileBrowser` (browser My Drive) | `PikPakScreen.kt`, `PikPakFileBrowser.kt` |
+| 5 | 3 | `PikPakScreen` (akun) + `PikPakTasksSection` (kirim magnet, pantau tugas) + `PikPakFileBrowser` (browser My Drive) | `PikPakScreen.kt`, `PikPakTasksSection.kt`, `PikPakFileBrowser.kt` |
 
 Pemutar video internal (Media3) adalah overlay layar penuh: `PlayerScreen.kt` (video, gestur, kontrol), `PlayerSheets.kt` (kualitas, pengaturan, subtitle), `PlayerSession.kt` (ExoPlayer dan state, disimpan di `AppViewModel.playerSession`); dibuka lewat `vm.openPlayer(item)`. Parser cue di `util/SubtitleCues.kt`. `MainActivity` menangani rotasi sendiri (`configChanges`).
 
@@ -93,6 +93,7 @@ Host: API drive `https://api-drive.mypikpak.com` (`PikPakCredentials.apiOrigin`)
 Header: `Authorization: Bearer …`, `x-client-id`, `x-device-id`, `x-captcha-token`.
 
 - Link streaming: `medias[].link.url`. Link unduhan: `web_content_link`, cadangan `links["application/octet-stream"].url`.
+- WhatsLink (`GET whatslink.info/api/v1/link?url=`) hanya memberi `name`, `file_type`, `size`, `count`, `screenshots[]`, tanpa daftar nama file; kegagalan ditandai field `error`.
 - `captcha_token` terikat pada satu aksi. Bila Shield meminta verifikasi manual, jangan diakali.
 - Access token yang di-refresh harus disimpan lewat `AppViewModel.savePikPakCreds`.
 

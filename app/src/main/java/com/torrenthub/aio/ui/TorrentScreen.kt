@@ -588,7 +588,14 @@ fun TorrentScreen(vm: AppViewModel) {
     }
 
     whatsLinkTarget?.let { target ->
-        WhatsLinkDialog(item = target, onDismiss = { whatsLinkTarget = null })
+        WhatsLinkDialog(
+            item = target,
+            onDismiss = { whatsLinkTarget = null },
+            onSendPikPak = {
+                whatsLinkTarget = null
+                vm.sendMagnetsToPikPak(listOf(target.magnet))
+            }
+        )
     }
 
     threeSourceCode?.let { code ->
@@ -780,7 +787,7 @@ private fun ActionPillButton(label: String, bg: Color, onClick: () -> Unit) {
 
 /* ================= WHATSLINK SCREENSHOT GALLERY DIALOG ================= */
 @Composable
-private fun WhatsLinkDialog(item: TorrentItem, onDismiss: () -> Unit) {
+private fun WhatsLinkDialog(item: TorrentItem, onDismiss: () -> Unit, onSendPikPak: () -> Unit) {
     val p = AppTheme.palette
     val context = LocalContext.current
     var loading by remember { mutableStateOf(true) }
@@ -851,17 +858,36 @@ private fun WhatsLinkDialog(item: TorrentItem, onDismiss: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Surface(color = p.cardSurface, shape = RoundedCornerShape(8.dp), border = p.cardBorder) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.whatslink_summary,
-                                        countStr,
-                                        Formatters.formatBytes(if (data.size > 0) data.size else item.size),
-                                        typePart
-                                    ),
-                                    fontSize = 12.sp,
-                                    color = p.textPrimary,
-                                    modifier = Modifier.padding(10.dp)
-                                )
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (data.name.isNotBlank()) {
+                                        Text(
+                                            text = stringResource(R.string.whatslink_name, data.name),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textPrimary
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(
+                                            R.string.whatslink_summary,
+                                            countStr,
+                                            Formatters.formatBytes(if (data.size > 0) data.size else item.size),
+                                            typePart
+                                        ),
+                                        fontSize = 12.sp,
+                                        color = p.textPrimary
+                                    )
+                                    Button(
+                                        onClick = onSendPikPak,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669), contentColor = Color.White)
+                                    ) {
+                                        Text(stringResource(R.string.whatslink_send_pikpak), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
 
                             if (data.screenshots.isEmpty()) {

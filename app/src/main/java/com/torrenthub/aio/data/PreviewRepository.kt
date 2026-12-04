@@ -27,6 +27,9 @@ object PreviewRepository {
         val url = "https://whatslink.info/api/v1/link?url=${Formatters.urlEncode(magnet)}"
         val raw = HttpClient.getString(url, headers = mapOf("Accept" to "application/json"), timeoutSec = 20L)
         val json = JSONObject(raw)
+        // Kegagalan (mis. kuota habis) tetap HTTP 200 dengan field "error"; jangan di-cache sebagai hasil kosong
+        val apiError = if (json.isNull("error")) "" else json.optString("error").trim()
+        if (apiError.isNotBlank()) throw Exception(apiError)
         val shots = mutableListOf<String>()
         val arr = json.optJSONArray("screenshots")
         if (arr != null) {

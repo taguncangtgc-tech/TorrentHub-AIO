@@ -1016,10 +1016,64 @@ object PikPakClient {
         return finalList.sortedBy { it.name.lowercase(Locale.ROOT) }
     }
 
-    suspend fun listRecentOfflineTasks(creds: PikPakCredentials): List<PikPakTaskInfo> {
-        val filters = JSONObject().put("type", JSONObject().put("in", "offline")).toString()
-        val url = "${creds.apiOrigin}/drive/v1/tasks?type=offline&limit=20&filters=${Formatters.urlEncode(filters)}"
-        val raw = HttpClient.getString(url, headers = buildHeaders(creds))
+    /**
+     * GET dengan satu kali refresh token (401) dan satu kali token captcha baru.
+     * [onCredsChanged] dipanggil segera agar refresh token baru tidak hilang.
+     */
+    private suspend fun getWithSession(
+        url: String,
+        captchaAction: String,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): String {
+        var activeCreds = creds
+        var refreshed = false
+        var captchaRetried = false
+        while (true) {
+            try {
+                return HttpClient.getString(url, headers = buildHeaders(activeCreds))
+            } catch (e: HttpStatusException) {
+                if (e.code == 401 && !refreshed && activeCreds.refreshToken.isNotBlank()) {
+                    refreshed = true
+                    val next = refreshAccessToken(activeCreds)
+                    if (next != null) {
+                        activeCreds = next
+                        onCredsChanged(next)
+                        continue
+                    }
+                }
+                if (isCaptchaError(e.code, e.rawBody.ifBlank { e.message }) && !captchaRetried) {
+                    captchaRetried = true
+                    activeCreds = ensureCaptcha(activeCreds, captchaAction, force = true)
+                    onCredsChanged(activeCreds)
+                    continue
+                }
+                throw e
+            }
+        }
+    }
+
+    /** Metadata satu file/folder, dipakai untuk membuka hasil tugas Cloud Download. */
+    suspend fun getDriveItem(
+        fileId: String,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): PikPakDriveItem {
+        val url = "${creds.apiOrigin}/drive/v1/files/${Formatters.urlEncode(fileId)}"
+        val f = JSONObject(getWithSession(url, "GET:/drive/v1/files/$fileId", creds, onCredsChanged))
+        return parseDriveItems(JSONObject().put("files", org.json.JSONArray().put(f))).first()
+    }
+
+    suspend fun listRecentOfflineTasks(
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): List<PikPakTaskInfo> {
+        val filters = JSONObject()
+            .put("type", JSONObject().put("in", "offline"))
+            .put("phase", JSONObject().put("in", "PHASE_TYPE_RUNNING,PHASE_TYPE_PENDING,PHASE_TYPE_COMPLETE,PHASE_TYPE_ERROR"))
+            .toString()
+        val url = "${creds.apiOrigin}/drive/v1/tasks?type=offline&limit=30&filters=${Formatters.urlEncode(filters)}"
+        val raw = getWithSession(url, "GET:/drive/v1/tasks", creds, onCredsChanged)
         val arr = JSONObject(raw).optJSONArray("tasks") ?: return emptyList()
         val out = mutableListOf<PikPakTaskInfo>()
         for (i in 0 until arr.length()) {

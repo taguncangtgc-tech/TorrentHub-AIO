@@ -539,7 +539,9 @@ object PikPakClient {
                     modifiedTime = f.optString("modified_time").take(10),
                     thumbnailUrl = f.optString("thumbnail_link").takeIf { it.startsWith("http") }.orEmpty(),
                     durationSec = f.optJSONObject("params")?.optString("duration")
-                        ?.toDoubleOrNull()?.toLong() ?: 0L
+                        ?.toDoubleOrNull()?.toLong()?.takeIf { it > 0L }
+                        ?: f.optJSONArray("medias")?.optJSONObject(0)?.optJSONObject("video")
+                            ?.optDouble("duration", 0.0)?.toLong() ?: 0L
                 )
             )
         }
@@ -556,13 +558,14 @@ object PikPakClient {
         parentId: String,
         pageToken: String,
         creds: PikPakCredentials,
-        onCredsChanged: (PikPakCredentials) -> Unit
+        onCredsChanged: (PikPakCredentials) -> Unit,
+        thumbnailSize: String = "SIZE_SMALL"
     ): DirectoryPage {
         val filters = JSONObject()
             .put("trashed", JSONObject().put("eq", false))
             .toString()
         var url = "${creds.apiOrigin}/drive/v1/files?parent_id=${Formatters.urlEncode(parentId)}" +
-            "&limit=100&thumbnail_size=SIZE_SMALL&filters=${Formatters.urlEncode(filters)}"
+            "&limit=100&thumbnail_size=$thumbnailSize&filters=${Formatters.urlEncode(filters)}"
         if (pageToken.isNotBlank()) url += "&page_token=${Formatters.urlEncode(pageToken)}"
 
         var activeCreds = creds
@@ -1051,6 +1054,119 @@ object PikPakClient {
                 throw e
             }
         }
+    }
+
+    /** Seluruh isi folder (semua halaman). [creds] dibaca ulang tiap halaman agar token baru terpakai. */
+    suspend fun listAllItems(
+        parentId: String,
+        creds: () -> PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): List<PikPakDriveItem> {
+        val out = LinkedHashMap<String, PikPakDriveItem>()
+        val seenTokens = HashSet<String>()
+        var token = ""
+        do {
+            val page = listDirectoryPage(parentId, token, creds(), onCredsChanged, "SIZE_MEDIUM")
+            page.items.forEach { out[it.id] = it }
+            token = page.nextPageToken
+        } while (token.isNotBlank() && seenTokens.add(token))
+        return out.values.toList()
+    }
+
+    /* ================= OPERASI TULIS FILE ================= */
+
+    /**
+     * Request tulis dengan satu kali refresh token (401) dan satu kali token captcha baru.
+     * Kegagalan jaringan tidak diulang karena operasinya belum tentu gagal di server.
+     */
+    private suspend fun writeWithSession(
+        method: String,
+        path: String,
+        captchaPath: String,
+        body: JSONObject,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): String {
+        val action = "$method:$captchaPath"
+        var activeCreds = ensureCaptcha(creds, action)
+        if (activeCreds != creds) onCredsChanged(activeCreds)
+        var refreshed = false
+        var captchaRetried = false
+        while (true) {
+            val (code, text) = HttpClient.sendJson(
+                method,
+                "${activeCreds.apiOrigin}$path",
+                body.toString(),
+                headers = buildHeaders(activeCreds)
+            )
+            if (code in 200..299) return text
+            if (code == 401 && !refreshed && activeCreds.refreshToken.isNotBlank()) {
+                refreshed = true
+                val next = refreshAccessToken(activeCreds)
+                if (next != null) {
+                    activeCreds = next
+                    onCredsChanged(next)
+                    continue
+                }
+            }
+            if (isCaptchaError(code, text) && !captchaRetried) {
+                captchaRetried = true
+                activeCreds = ensureCaptcha(activeCreds, action, force = true)
+                onCredsChanged(activeCreds)
+                continue
+            }
+            throw HttpStatusException(code, HttpClient.buildErrorDetail(code, text), text)
+        }
+    }
+
+    suspend fun renameFile(
+        fileId: String,
+        newName: String,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ) {
+        require(fileId.isNotBlank() && newName.isNotBlank())
+        val path = "/drive/v1/files/${Formatters.urlEncode(fileId)}"
+        writeWithSession("PATCH", path, "/drive/v1/files/$fileId", JSONObject().put("name", newName), creds, onCredsChanged)
+    }
+
+    /** Mengembalikan ID folder baru. */
+    suspend fun createFolder(
+        name: String,
+        parentId: String,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): String {
+        require(name.isNotBlank())
+        val body = JSONObject().put("kind", "drive#folder").put("name", name).put("parent_id", parentId)
+        val root = JSONObject(writeWithSession("POST", "/drive/v1/files", "/drive/v1/files", body, creds, onCredsChanged))
+        val id = root.optJSONObject("file")?.optString("id").orEmpty().ifBlank { root.optString("id") }
+        if (id.isBlank()) throw IllegalStateException("Folder \"$name\": server tidak mengembalikan ID")
+        return id
+    }
+
+    suspend fun moveFiles(
+        fileIds: List<String>,
+        toParentId: String,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ) {
+        require(fileIds.isNotEmpty())
+        val body = JSONObject()
+            .put("ids", org.json.JSONArray(fileIds))
+            .put("to", JSONObject().put("parent_id", toParentId))
+        writeWithSession("POST", "/drive/v1/files:batchMove", "/drive/v1/files:batchMove", body, creds, onCredsChanged)
+    }
+
+    /** Pindah ke Trash PikPak (masih bisa dipulihkan), bukan hapus permanen. */
+    suspend fun trashFiles(
+        fileIds: List<String>,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ) {
+        require(fileIds.isNotEmpty())
+        val body = JSONObject().put("ids", org.json.JSONArray(fileIds))
+        writeWithSession("POST", "/drive/v1/files:batchTrash", "/drive/v1/files:batchTrash", body, creds, onCredsChanged)
     }
 
     /** Metadata satu file/folder, dipakai untuk membuka hasil tugas Cloud Download. */

@@ -250,6 +250,25 @@ object HttpClient {
         }
     }
 
+    /** Request JSON dengan metode bebas (mis. PATCH) dan batas waktu baca sendiri. */
+    suspend fun sendJson(
+        method: String,
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String> = emptyMap(),
+        readTimeoutSec: Long = 25L
+    ): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val client = if (readTimeoutSec == 25L) okHttp else okHttp.newBuilder()
+            .readTimeout(readTimeoutSec, TimeUnit.SECONDS)
+            .build()
+        val reqBody = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val reqBuilder = Request.Builder().url(url).method(method, reqBody)
+        headers.forEach { (k, v) -> reqBuilder.header(k, v) }
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            resp.code to resp.body?.string().orEmpty()
+        }
+    }
+
     suspend fun postMultipartForm(
         url: String,
         fields: Map<String, String>,

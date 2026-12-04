@@ -207,7 +207,8 @@ fun PikPakFileBrowser(
             onDownload = { vm.downloadPikPakFile(item) },
             onSearchSubtitle = { vm.searchSubtitleForPikPakVideo(item) },
             onSendGemini = { vm.sendPikPakSubtitleToGemini(item) },
-            onPreview = { previewItem = item }
+            onPreview = { previewItem = item },
+            onFindDuplicates = { vm.findPikPakDuplicatesOf(item) }
         )
     }
 
@@ -257,6 +258,9 @@ private fun BrowserToolbar(vm: AppViewModel) {
                         )
                     }
                 }
+            }
+            IconButton(onClick = { vm.openPikPakAiHub() }) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = stringResource(R.string.aihub_title), tint = p.accentPurple)
             }
             val isTarget = vm.pikpakCreds.targetFolderId == vm.currentPikPakFolderId
             IconButton(onClick = { vm.setCurrentDirAsPikPakTarget() }, enabled = !isTarget) {
@@ -406,7 +410,8 @@ private fun FileActionSheet(
     onDownload: () -> Unit,
     onSearchSubtitle: () -> Unit,
     onSendGemini: () -> Unit,
-    onPreview: () -> Unit
+    onPreview: () -> Unit,
+    onFindDuplicates: () -> Unit
 ) {
     val p = AppTheme.palette
 
@@ -449,6 +454,7 @@ private fun FileActionSheet(
                 Action(Icons.Default.PlayCircle, stringResource(R.string.pikpak_btn_open_with), onPlay)
                 Action(Icons.Default.Link, stringResource(R.string.pikpak_action_copy_stream), onCopyStream)
                 Action(Icons.Default.Search, stringResource(R.string.pikpak_btn_search_sub), onSearchSubtitle)
+                Action(Icons.Default.ContentCopy, stringResource(R.string.aihub_action_find_dup), onFindDuplicates)
             }
             if (item.isSubtitle) {
                 Action(Icons.Default.AutoAwesome, stringResource(R.string.pikpak_btn_send_gemini), onSendGemini)

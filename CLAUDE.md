@@ -52,11 +52,12 @@ Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-
 | | `SettingsRepository` | DataStore, kredensial, backup/restore |
 | | `AppDownloadManager` | Download manager internal + notifikasi |
 | | `RssRepository`, `PreviewRepository`, `UserscriptManager` | RSS, pratinjau, mesin userscript |
+| | `AiChatClient`, `FingerprintCache` | Panggilan AI untuk AI Hub; cache sidik jari thumbnail |
 | `model` | `Models.kt` | Semua data class dan enum bersama |
 | `network` | `HttpClient.kt` | OkHttp + DoH, `HttpStatusException` |
 | `ui` | `AppViewModel.kt` | Satu ViewModel untuk seluruh layar (±2.600 baris) |
 | | layar & dialog | lihat tabel layar |
-| `util` | `AdBlockHelper`, `AppSecurityHelper`, `ExternalPlayerHelper`, `Formatters`, `LocaleHelper`, `NotificationHelper`, `SafSubtitleHelper`, `StorageManagerHelper`, `SubtitleTools`, `TrackerManager` | Pembantu |
+| `util` | `AdBlockHelper`, `AppSecurityHelper`, `ExternalPlayerHelper`, `Formatters`, `LocaleHelper`, `NotificationHelper`, `SafSubtitleHelper`, `StorageManagerHelper`, `SubtitleTools`, `TrackerManager`, `SmartRenamer`, `VisualFingerprint` | Pembantu |
 
 ## Layar
 
@@ -71,6 +72,8 @@ Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-
 | 5 | 3 | `PikPakScreen` (akun) + `PikPakTasksSection` (kirim magnet, pantau tugas) + `PikPakFileBrowser` (browser My Drive) | `PikPakScreen.kt`, `PikPakTasksSection.kt`, `PikPakFileBrowser.kt` |
 
 Pemutar video internal (Media3) adalah overlay layar penuh: `PlayerScreen.kt` (video, gestur, kontrol), `PlayerSheets.kt` (kualitas, pengaturan, subtitle), `PlayerSession.kt` (ExoPlayer dan state, disimpan di `AppViewModel.playerSession`); dibuka lewat `vm.openPlayer(item)`. Parser cue di `util/SubtitleCues.kt`. `MainActivity` menangani rotasi sendiri (`configChanges`).
+
+AI Hub PikPak (dibuka dari toolbar browser file): `PikPakAiHubScreen.kt` + pane `PikPakRenamerPane.kt`, `PikPakOrganizePane.kt`, `PikPakDuplicatePane.kt`; state di `PikPakAiHub.kt` dan `PikPak{Renamer,Organize,Duplicate}State.kt` (`AppViewModel.pikpakAiHub`). Semua operasi tulis lewat pratinjau + konfirmasi; AI memakai API key dari tab penerjemah.
 
 Overlay: `AppLockScreen`, `SettingsDialog`, `DownloadManagerDialog`, `SubtitleEditorDialog`. Tema di `AppTheme.kt`.
 
@@ -89,6 +92,9 @@ Host: API drive `https://api-drive.mypikpak.com` (`PikPakCredentials.apiOrigin`)
 | Detail + link | `GET /drive/v1/files/{id}?usage=FETCH` | `fetchFileLinks` |
 | Magnet / upload | `POST /drive/v1/files` (`UPLOAD_TYPE_URL` / `UPLOAD_TYPE_FORM`) | `sendMagnetsToCloud`, `uploadSubtitleFile` |
 | Tugas offline | `GET /drive/v1/tasks[/{id}]` | `listRecentOfflineTasks`, `pollOfflineTask` |
+| Ganti nama / buat folder | `PATCH /drive/v1/files/{id}` / `POST /drive/v1/files` (`drive#folder`) | `renameFile`, `createFolder` |
+| Pindah / Trash massal | `POST /drive/v1/files:batchMove` / `files:batchTrash` | `moveFiles`, `trashFiles` |
+| Semua isi folder | daftar file, semua halaman | `listAllItems` |
 
 Header: `Authorization: Bearer …`, `x-client-id`, `x-device-id`, `x-captcha-token`.
 

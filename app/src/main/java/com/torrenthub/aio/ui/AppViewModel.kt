@@ -1391,7 +1391,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         settings.savePikPakCreds(creds)
     }
 
+    val pikpakAiHub: PikPakAiHub by lazy { PikPakAiHub(this, getApplication()) }
+
+    fun openPikPakAiHub() = pikpakAiHub.open(currentPikPakFolderId, currentPikPakFolderName)
+
+    /** Buka AI Hub langsung di mode duplikat visual dengan satu video sebagai acuan. */
+    fun findPikPakDuplicatesOf(video: PikPakDriveItem) {
+        openPikPakAiHub()
+        if (pikpakAiHub.busy) return
+        pikpakAiHub.tab = 2
+        pikpakAiHub.duplicates.mode = 0
+        pikpakAiHub.duplicates.focusVideo = video
+    }
+
     fun logoutPikPak() {
+        pikpakAiHub.reset()
         pikpakTasksJob?.cancel()
         savePikPakCreds(PikPakCredentials())
         pikpakTasks.clear()

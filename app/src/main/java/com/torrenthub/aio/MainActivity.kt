@@ -542,6 +542,11 @@ fun MainAppShell(
         )
     }
 
+    // AI Hub PikPak: di bawah pemutar agar preview video tampil di atasnya
+    if (vm.pikpakAiHub.visible) {
+        PikPakAiHubScreen(vm = vm, hub = vm.pikpakAiHub)
+    }
+
     // Pemutar menutupi seluruh shell; shell tetap tersusun agar posisi tab dan Browser tidak hilang
     vm.playerSession?.let { session ->
         key(session) { PlayerScreen(vm = vm, session = session) }

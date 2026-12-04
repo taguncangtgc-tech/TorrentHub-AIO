@@ -1,11 +1,6 @@
 package com.torrenthub.aio.ui
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -28,7 +23,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -41,10 +35,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.torrenthub.aio.R
 import com.torrenthub.aio.data.PikPakClient
-import com.torrenthub.aio.model.PikPakDriveItem
 import com.torrenthub.aio.model.PikPakFolder
 import com.torrenthub.aio.network.HttpClient
-import com.torrenthub.aio.util.ExternalPlayerHelper
 import com.torrenthub.aio.util.Formatters
 import kotlinx.coroutines.launch
 
@@ -52,18 +44,11 @@ import kotlinx.coroutines.launch
 @Composable
 fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
     val p = AppTheme.palette
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var showLoginWebView by remember { mutableStateOf(false) }
     var showManualToken by remember { mutableStateOf(false) }
     var showFolderPicker by remember { mutableStateOf(false) }
     var manualTokenInput by remember { mutableStateOf(vm.pikpakCreds.accessToken) }
-
-    var previewSubName by remember { mutableStateOf<String?>(null) }
-    var previewSubLoading by remember { mutableStateOf(false) }
-    var previewSubLines by remember { mutableStateOf<List<String>>(emptyList()) }
-    var streamingItemId by remember { mutableStateOf<String?>(null) }
 
     val creds = vm.pikpakCreds
 
@@ -77,69 +62,7 @@ fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
         }
     }
 
-    fun copyToClipboard(label: String, text: String) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.setPrimaryClip(ClipData.newPlainText(label, text))
-    }
-
-    fun playVideoExternal(item: PikPakDriveItem) {
-        scope.launch {
-            streamingItemId = item.id
-            vm.emitToast(vm.str(R.string.toast_pikpak_getting_stream, item.name))
-            try {
-                val streamUrl = vm.fetchPikPakStreamLinkSuspend(item)
-                ExternalPlayerHelper.openVideoWithChooser(
-                    context = context,
-                    streamUrl = streamUrl,
-                    videoTitle = item.name,
-                    vm = vm
-                )
-            } catch (e: Exception) {
-                vm.emitToast("❌ ${e.message}")
-            } finally {
-                if (streamingItemId == item.id) streamingItemId = null
-            }
-        }
-    }
-
-    fun copyVideoLink(item: PikPakDriveItem) {
-        scope.launch {
-            streamingItemId = item.id
-            try {
-                val streamUrl = vm.fetchPikPakStreamLinkSuspend(item)
-                copyToClipboard("PikPak Direct Link", streamUrl)
-                vm.emitToast(vm.str(R.string.toast_pikpak_stream_copied, item.name))
-            } catch (e: Exception) {
-                vm.emitToast("❌ ${e.message}")
-            } finally {
-                if (streamingItemId == item.id) streamingItemId = null
-            }
-        }
-    }
-
-    fun openSubtitlePreview(item: PikPakDriveItem) {
-        previewSubName = item.name
-        previewSubLoading = true
-        previewSubLines = emptyList()
-        scope.launch {
-            try {
-                val raw = vm.fetchPikPakSubtitleTextSuspend(item)
-                previewSubLines = raw.lines()
-            } catch (e: Exception) {
-                previewSubLines = listOf("❌ ${e.message}")
-            } finally {
-                previewSubLoading = false
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    val header: @Composable () -> Unit = {
         // Card 1: Connection Status & WebView Login
         Surface(color = p.cardSurface, shape = RoundedCornerShape(12.dp), border = p.cardBorder) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -248,7 +171,7 @@ fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
                                 vm.savePikPakCreds(creds.copy(accessToken = manualTokenInput.trim()))
                                 vm.emitToast(vm.str(R.string.toast_pikpak_token_saved))
                                 vm.refreshPikPakTasks()
-                                vm.loadPikPakDirectory("")
+                                vm.openPikPakRoot()
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669))
@@ -294,306 +217,21 @@ fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
                 }
             }
 
-            if (vm.pikpakSubTab == 0) {
-                // Card 2A: Mini File Manager My Drive
-                Surface(color = p.cardSurface, shape = RoundedCornerShape(12.dp), border = p.cardBorder) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                if (vm.pikpakBrowserStack.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = { vm.navigateUpPikPakFolder() },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(stringResource(R.string.pikpak_btn_back), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                Text(
-                                    "📁 ${vm.currentPikPakFolderName}",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp,
-                                    color = p.accentBlue,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { vm.loadPikPakDirectory() }) {
-                                if (vm.isLoadingPikPakDir) {
-                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                } else {
-                                    Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.cd_refresh), tint = p.textPrimary)
-                                }
-                            }
-                        }
+        }
+    }
 
-                        val isAlreadyTarget = creds.targetFolderId == vm.currentPikPakFolderId
-                        OutlinedButton(
-                            onClick = { vm.setCurrentDirAsPikPakTarget() },
-                            enabled = !isAlreadyTarget,
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                if (isAlreadyTarget) stringResource(R.string.pikpak_btn_target_active)
-                                else stringResource(R.string.pikpak_btn_set_target),
-                                fontSize = 11.5.sp
-                            )
-                        }
-
-                        val rowBorder = if (p.isLight || p.isAmoled) BorderStroke(1.dp, p.borderColor) else null
-
-                        when {
-                            vm.isLoadingPikPakDir && vm.pikpakDirItems.isEmpty() -> {
-                                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator()
-                                }
-                            }
-                            vm.pikpakDirError != null -> {
-                                Text(
-                                    "⚠️ ${vm.pikpakDirError}",
-                                    fontSize = 12.sp,
-                                    color = p.accentRed
-                                )
-                            }
-                            vm.pikpakDirItems.isEmpty() -> {
-                                Text(
-                                    stringResource(R.string.pikpak_folder_empty),
-                                    fontSize = 12.5.sp,
-                                    color = p.textMuted,
-                                    modifier = Modifier.padding(vertical = 8.dp)
-                                )
-                            }
-                            else -> {
-                                val dirSnapshot = vm.pikpakDirItems.toList()
-                                dirSnapshot.forEach { item ->
-                                    when {
-                                        item.isFolder -> {
-                                            Surface(
-                                                color = p.subCardSurface,
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = rowBorder,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { vm.openPikPakSubfolder(item) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(Icons.Default.Folder, contentDescription = null, tint = p.accentBlue)
-                                                    Spacer(Modifier.width(10.dp))
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            item.name,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 13.5.sp,
-                                                            color = p.textPrimary,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        if (item.modifiedTime.isNotBlank()) {
-                                                            Text(item.modifiedTime, fontSize = 10.5.sp, color = p.textMuted)
-                                                        }
-                                                    }
-                                                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = p.textMuted)
-                                                }
-                                            }
-                                        }
-
-                                        item.isVideo -> {
-                                            val hasSub = vm.videoHasMatchingSubtitleInDir(item, dirSnapshot)
-                                            val isBusyStream = streamingItemId == item.id
-                                            Surface(
-                                                color = p.subCardSurface,
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = rowBorder,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Icon(Icons.Default.Movie, contentDescription = null, tint = p.accentBlue, modifier = Modifier.size(20.dp))
-                                                        Spacer(Modifier.width(8.dp))
-                                                        Text(
-                                                            item.name,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 13.sp,
-                                                            color = p.textPrimary,
-                                                            modifier = Modifier.weight(1f),
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        Surface(
-                                                            color = p.accentBlue.copy(alpha = 0.16f),
-                                                            shape = RoundedCornerShape(4.dp)
-                                                        ) {
-                                                            Text(
-                                                                "📦 ${Formatters.formatBytes(item.size)}",
-                                                                fontSize = 10.5.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = p.accentBlue,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            )
-                                                        }
-                                                        Surface(
-                                                            color = if (hasSub) p.accentGreen.copy(alpha = 0.2f) else p.chipBg,
-                                                            shape = RoundedCornerShape(4.dp)
-                                                        ) {
-                                                            Text(
-                                                                if (hasSub) stringResource(R.string.pikpak_sub_yes)
-                                                                else stringResource(R.string.pikpak_sub_no),
-                                                                fontSize = 10.5.sp,
-                                                                fontWeight = FontWeight.ExtraBold,
-                                                                color = if (hasSub) p.accentGreen else p.chipFg,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    FlowRow(
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
-                                                        Button(
-                                                            onClick = { playVideoExternal(item) },
-                                                            enabled = !isBusyStream,
-                                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF059669)),
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text(
-                                                                if (isBusyStream) stringResource(R.string.pikpak_btn_getting_link)
-                                                                else stringResource(R.string.pikpak_btn_open_with),
-                                                                fontSize = 11.5.sp,
-                                                                color = Color.White
-                                                            )
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = { vm.searchSubtitleForPikPakVideo(item) },
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text(stringResource(R.string.pikpak_btn_search_sub), fontSize = 11.5.sp)
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = { copyVideoLink(item) },
-                                                            enabled = !isBusyStream,
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text(stringResource(R.string.pikpak_btn_copy_link), fontSize = 11.5.sp)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        item.isSubtitle -> {
-                                            val isBusySub = vm.busyPikPakItemId == item.id
-                                            Surface(
-                                                color = p.subCardSurface,
-                                                shape = RoundedCornerShape(10.dp),
-                                                border = rowBorder,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Icon(Icons.Default.Subtitles, contentDescription = null, tint = p.accentPurple, modifier = Modifier.size(19.dp))
-                                                        Spacer(Modifier.width(8.dp))
-                                                        Text(
-                                                            item.name,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            fontSize = 12.5.sp,
-                                                            color = p.textPrimary,
-                                                            modifier = Modifier.weight(1f),
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Text(
-                                                            Formatters.formatBytes(item.size),
-                                                            fontSize = 11.sp,
-                                                            color = p.textMuted
-                                                        )
-                                                    }
-                                                    FlowRow(
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                                    ) {
-                                                        Button(
-                                                            onClick = { vm.sendPikPakSubtitleToGemini(item) },
-                                                            enabled = !isBusySub,
-                                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text(
-                                                                if (isBusySub) stringResource(R.string.pikpak_btn_fetching)
-                                                                else stringResource(R.string.pikpak_btn_send_gemini),
-                                                                fontSize = 11.5.sp,
-                                                                color = Color.White
-                                                            )
-                                                        }
-                                                        OutlinedButton(
-                                                            onClick = { openSubtitlePreview(item) },
-                                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                                                        ) {
-                                                            Text(stringResource(R.string.common_preview), fontSize = 11.5.sp)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-
-                                        else -> {
-                                            Surface(
-                                                color = p.subCardSurface,
-                                                shape = RoundedCornerShape(8.dp),
-                                                border = rowBorder,
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(Icons.Default.InsertDriveFile, contentDescription = null, tint = p.textMuted, modifier = Modifier.size(18.dp))
-                                                    Spacer(Modifier.width(8.dp))
-                                                    Text(
-                                                        item.name,
-                                                        fontSize = 12.5.sp,
-                                                        color = p.textSecondary,
-                                                        modifier = Modifier.weight(1f),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        Formatters.formatBytes(item.size),
-                                                        fontSize = 11.sp,
-                                                        color = p.textMuted
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
+    if (creds.isLoggedIn && vm.pikpakSubTab == 0) {
+        PikPakFileBrowser(vm = vm, header = header)
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            header()
+            if (creds.isLoggedIn) {
                 // Card 2B: Recent Cloud Download Tasks
                 Surface(color = p.cardSurface, shape = RoundedCornerShape(12.dp), border = p.cardBorder) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -663,74 +301,6 @@ fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
         }
     }
 
-    if (previewSubName != null) {
-        val padW = remember(previewSubLines.size) { previewSubLines.size.toString().length.coerceAtLeast(3) }
-        Dialog(
-            onDismissRequest = { previewSubName = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Surface(
-                color = p.barSurface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, p.borderColor),
-                modifier = Modifier
-                    .fillMaxWidth(0.96f)
-                    .fillMaxHeight(0.88f)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(p.cardSurface)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(previewSubName.orEmpty(), fontWeight = FontWeight.Bold, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (!previewSubLoading) {
-                                Text(stringResource(R.string.gemini_lines_count, previewSubLines.size), fontSize = 11.sp, color = p.accentBlue)
-                            }
-                        }
-                        IconButton(onClick = { previewSubName = null }) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.cd_close), tint = p.textPrimary)
-                        }
-                    }
-                    if (previewSubLoading) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator()
-                        }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .background(p.consoleSurface),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            items(previewSubLines.size) { idx ->
-                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                                    Text(
-                                        text = "${(idx + 1).toString().padStart(padW, ' ')}. ",
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.sp,
-                                        color = p.textMuted
-                                    )
-                                    Text(
-                                        text = previewSubLines[idx],
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 11.5.sp,
-                                        color = p.textPrimary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     if (showLoginWebView) {
         PikPakLoginWebViewDialog(
             onDismiss = { showLoginWebView = false },
@@ -742,7 +312,7 @@ fun PikPakScreen(vm: AppViewModel, isActive: Boolean = true) {
                     showLoginWebView = false
                     vm.emitToast(vm.str(R.string.toast_pikpak_session_connected))
                     vm.refreshPikPakTasks()
-                    vm.loadPikPakDirectory("")
+                    vm.openPikPakRoot()
                 } else {
                     vm.emitToast(vm.str(R.string.toast_pikpak_session_missing))
                 }

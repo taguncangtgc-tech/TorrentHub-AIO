@@ -454,6 +454,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var isLoadingPikPakDir by mutableStateOf(false)
     var pikpakDirError by mutableStateOf<String?>(null)
     var busyPikPakItemId by mutableStateOf<String?>(null)
+    var pikpakNextPageToken by mutableStateOf("")
+        private set
+    var isLoadingMorePikPak by mutableStateOf(false)
+        private set
+    var pikpakLoadMoreError by mutableStateOf<String?>(null)
+        private set
+    var pikpakSortMode by mutableStateOf("name")
+    var pikpakNameFilter by mutableStateOf("")
+    private var pikpakDirJob: Job? = null
+    private var pikpakDirGeneration = 0
+    private var pikpakLoadedFolderId: String? = null
 
     /* =====================================================================
      * TAB 4: BUILT-IN BROWSER + TAMPERMONKEY USERSCRIPT ENGINE
@@ -1367,7 +1378,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun logoutPikPak() {
         savePikPakCreds(PikPakCredentials())
         pikpakTasks.clear()
-        pikpakDirItems.clear()
+        resetPikPakDirectoryState()
         pikpakBrowserStack.clear()
         emitToast(str(R.string.toast_pikpak_logged_out))
     }
@@ -1408,19 +1419,126 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun resetPikPakDirectoryState() {
+        pikpakDirGeneration++
+        pikpakDirJob?.cancel()
+        pikpakDirItems.clear()
+        pikpakNextPageToken = ""
+        pikpakDirError = null
+        pikpakLoadMoreError = null
+        isLoadingPikPakDir = false
+        isLoadingMorePikPak = false
+        pikpakLoadedFolderId = null
+    }
+
+    /** Simpan hanya field sesi, agar perubahan folder tujuan selama request berjalan tidak tertimpa. */
+    private fun applyPikPakSession(updated: PikPakCredentials) {
+        if (!pikpakCreds.isLoggedIn) return
+        savePikPakCreds(
+            pikpakCreds.copy(
+                accessToken = updated.accessToken,
+                refreshToken = updated.refreshToken,
+                clientId = updated.clientId,
+                deviceId = updated.deviceId,
+                captchaToken = updated.captchaToken,
+                captchaExpiresAtMs = updated.captchaExpiresAtMs
+            )
+        )
+    }
+
     fun loadPikPakDirectory(parentId: String = currentPikPakFolderId) {
         if (!pikpakCreds.isLoggedIn) return
-        viewModelScope.launch {
-            isLoadingPikPakDir = true
-            pikpakDirError = null
+        if (parentId != pikpakLoadedFolderId) {
+            resetPikPakDirectoryState()
+            pikpakNameFilter = ""
+            pikpakLoadedFolderId = parentId
+        } else {
+            pikpakDirGeneration++
+            pikpakDirJob?.cancel()
+            isLoadingMorePikPak = false
+        }
+        val generation = pikpakDirGeneration
+        isLoadingPikPakDir = true
+        pikpakDirError = null
+        pikpakLoadMoreError = null
+        pikpakDirJob = viewModelScope.launch {
             try {
-                val items = PikPakClient.listDirectoryItems(parentId, pikpakCreds)
+                val page = PikPakClient.listDirectoryPage(parentId, "", pikpakCreds, ::applyPikPakSession)
+                if (generation != pikpakDirGeneration) return@launch
                 pikpakDirItems.clear()
-                pikpakDirItems.addAll(items)
+                pikpakDirItems.addAll(page.items)
+                pikpakNextPageToken = page.nextPageToken
             } catch (e: Exception) {
-                pikpakDirError = e.message ?: "Error"
+                if (generation == pikpakDirGeneration) pikpakDirError = e.message ?: "Error"
             } finally {
-                isLoadingPikPakDir = false
+                if (generation == pikpakDirGeneration) isLoadingPikPakDir = false
+            }
+        }
+    }
+
+    fun loadMorePikPakDirectory() {
+        val token = pikpakNextPageToken
+        val folderId = pikpakLoadedFolderId ?: return
+        if (token.isBlank() || isLoadingPikPakDir || isLoadingMorePikPak) return
+        val generation = pikpakDirGeneration
+        isLoadingMorePikPak = true
+        pikpakLoadMoreError = null
+        pikpakDirJob = viewModelScope.launch {
+            try {
+                val page = PikPakClient.listDirectoryPage(folderId, token, pikpakCreds, ::applyPikPakSession)
+                if (generation != pikpakDirGeneration) return@launch
+                val knownIds = pikpakDirItems.mapTo(HashSet()) { it.id }
+                pikpakDirItems.addAll(page.items.filter { it.id !in knownIds })
+                // Token yang berulang berarti server tidak maju lagi
+                pikpakNextPageToken = page.nextPageToken.takeIf { it != token }.orEmpty()
+            } catch (e: Exception) {
+                if (generation == pikpakDirGeneration) pikpakLoadMoreError = e.message ?: "Error"
+            } finally {
+                if (generation == pikpakDirGeneration) isLoadingMorePikPak = false
+            }
+        }
+    }
+
+    fun openPikPakRoot() {
+        pikpakBrowserStack.clear()
+        resetPikPakDirectoryState()
+        loadPikPakDirectory("")
+    }
+
+    /** [depth] 0 = root, 1 = folder pertama pada breadcrumb, dst. */
+    fun navigateToPikPakDepth(depth: Int) {
+        if (depth < 0 || depth >= pikpakBrowserStack.size) return
+        while (pikpakBrowserStack.size > depth) pikpakBrowserStack.removeAt(pikpakBrowserStack.lastIndex)
+        loadPikPakDirectory(currentPikPakFolderId)
+    }
+
+    suspend fun fetchPikPakDownloadLinkSuspend(item: PikPakDriveItem): String {
+        val links = PikPakClient.fetchFileLinks(item.id, pikpakCreds)
+        links.updatedCreds?.let { applyPikPakSession(it) }
+        if (links.downloadUrl.isBlank()) throw Exception("Download URL unavailable")
+        return links.downloadUrl
+    }
+
+    fun downloadPikPakFile(item: PikPakDriveItem) {
+        if (item.isFolder) return
+        viewModelScope.launch {
+            busyPikPakItemId = item.id
+            try {
+                val url = fetchPikPakDownloadLinkSuspend(item)
+                // URL PikPak tidak memuat nama file, jadi nama asli dikirim lewat Content-Disposition
+                val encodedName = java.net.URLEncoder.encode(item.name, "UTF-8")
+                downloadManager.enqueueBrowserDownload(
+                    url = url,
+                    userAgent = null,
+                    contentDisposition = "attachment; filename*=UTF-8''$encodedName",
+                    mimeType = item.mimeType,
+                    contentLength = item.size
+                )
+                emitToast(str(R.string.toast_pikpak_download_started, item.name))
+            } catch (e: Exception) {
+                emitToast("❌ ${e.message}")
+            } finally {
+                if (busyPikPakItemId == item.id) busyPikPakItemId = null
             }
         }
     }

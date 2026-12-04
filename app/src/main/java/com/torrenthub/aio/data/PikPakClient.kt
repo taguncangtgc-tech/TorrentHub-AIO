@@ -517,7 +517,14 @@ object PikPakClient {
                 HttpClient.getString(url, headers = buildHeaders(refreshed))
             } else throw e
         }
-        val arr = JSONObject(raw).optJSONArray("files") ?: return emptyList()
+        return parseDriveItems(JSONObject(raw)).sortedWith(
+            compareByDescending<PikPakDriveItem> { it.isFolder }
+                .thenBy { it.name.lowercase(Locale.ROOT) }
+        )
+    }
+
+    private fun parseDriveItems(root: JSONObject): List<PikPakDriveItem> {
+        val arr = root.optJSONArray("files") ?: return emptyList()
         val out = mutableListOf<PikPakDriveItem>()
         for (i in 0 until arr.length()) {
             val f = arr.optJSONObject(i) ?: continue
@@ -528,14 +535,61 @@ object PikPakClient {
                     kind = f.optString("kind"),
                     size = f.optString("size").toLongOrNull() ?: f.optLong("size", 0L),
                     mimeType = f.optString("mime_type"),
-                    modifiedTime = f.optString("modified_time").take(10)
+                    modifiedTime = f.optString("modified_time").take(10),
+                    thumbnailUrl = f.optString("thumbnail_link").takeIf { it.startsWith("http") }.orEmpty(),
+                    durationSec = f.optJSONObject("params")?.optString("duration")
+                        ?.toDoubleOrNull()?.toLong() ?: 0L
                 )
             )
         }
-        return out.sortedWith(
-            compareByDescending<PikPakDriveItem> { it.isFolder }
-                .thenBy { it.name.lowercase(Locale.ROOT) }
-        )
+        return out
+    }
+
+    data class DirectoryPage(val items: List<PikPakDriveItem>, val nextPageToken: String)
+
+    /**
+     * Satu halaman isi folder. [onCredsChanged] dipanggil segera setelah token di-refresh,
+     * supaya refresh token baru tidak hilang bila request ulang tetap gagal.
+     */
+    suspend fun listDirectoryPage(
+        parentId: String,
+        pageToken: String,
+        creds: PikPakCredentials,
+        onCredsChanged: (PikPakCredentials) -> Unit
+    ): DirectoryPage {
+        val filters = JSONObject()
+            .put("trashed", JSONObject().put("eq", false))
+            .toString()
+        var url = "${creds.apiOrigin}/drive/v1/files?parent_id=${Formatters.urlEncode(parentId)}" +
+            "&limit=100&thumbnail_size=SIZE_SMALL&filters=${Formatters.urlEncode(filters)}"
+        if (pageToken.isNotBlank()) url += "&page_token=${Formatters.urlEncode(pageToken)}"
+
+        var activeCreds = creds
+        var refreshed = false
+        var captchaRetried = false
+        while (true) {
+            try {
+                val root = JSONObject(HttpClient.getString(url, headers = buildHeaders(activeCreds)))
+                return DirectoryPage(parseDriveItems(root), root.optString("next_page_token").trim())
+            } catch (e: HttpStatusException) {
+                if (e.code == 401 && !refreshed && activeCreds.refreshToken.isNotBlank()) {
+                    refreshed = true
+                    val next = refreshAccessToken(activeCreds)
+                    if (next != null) {
+                        activeCreds = next
+                        onCredsChanged(next)
+                        continue
+                    }
+                }
+                if (isCaptchaError(e.code, e.rawBody.ifBlank { e.message }) && !captchaRetried) {
+                    captchaRetried = true
+                    activeCreds = ensureCaptcha(activeCreds, "GET:/drive/v1/files", force = true)
+                    onCredsChanged(activeCreds)
+                    continue
+                }
+                throw e
+            }
+        }
     }
 
     data class FileDirectLinks(

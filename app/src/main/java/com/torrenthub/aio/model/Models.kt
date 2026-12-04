@@ -157,7 +157,9 @@ data class PikPakDriveItem(
     val kind: String, // "drive#folder" or "drive#file"
     val size: Long = 0L,
     val mimeType: String = "",
-    val modifiedTime: String = ""
+    val modifiedTime: String = "",
+    val thumbnailUrl: String = "",
+    val durationSec: Long = 0L
 ) {
     val isFolder: Boolean get() = kind == "drive#folder"
     val isVideo: Boolean

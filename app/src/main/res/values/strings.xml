@@ -273,6 +273,17 @@
     <string name="pikpak_picker_empty">Tidak ada sub-folder di sini.</string>
     <string name="pikpak_btn_default_folder">Default Download</string>
     <string name="pikpak_btn_select_this_folder">Pilih Folder Ini</string>
+    <string name="pikpak_btn_retry">Coba Lagi</string>
+    <string name="pikpak_filter_hint">Saring nama di folder ini</string>
+    <string name="pikpak_filter_no_match">Tidak ada nama yang cocok.</string>
+    <string name="pikpak_cd_sort">Urutkan</string>
+    <string name="pikpak_sort_name">Nama</string>
+    <string name="pikpak_sort_size">Ukuran terbesar</string>
+    <string name="pikpak_sort_date">Terbaru diubah</string>
+    <string name="pikpak_action_copy_stream">Salin link streaming</string>
+    <string name="pikpak_action_copy_download">Salin link download</string>
+    <string name="pikpak_action_download">Download ke perangkat</string>
+    <string name="toast_pikpak_download_started">Download \"%1$s\" dimulai.</string>
 
     <!-- Browser Screen -->
     <string name="browser_url_placeholder">Cari film di Google atau ketik URL…</string>

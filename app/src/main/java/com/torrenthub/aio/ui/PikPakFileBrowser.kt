@@ -100,10 +100,7 @@ fun PikPakFileBrowser(
     }
 
     fun play(item: PikPakDriveItem) {
-        vm.emitToast(vm.str(R.string.toast_pikpak_getting_stream, item.name))
-        withLink(item, { vm.fetchPikPakStreamLinkSuspend(item) }) { url ->
-            ExternalPlayerHelper.openVideoWithChooser(context, url, item.name, vm)
-        }
+        vm.openPlayer(item)
     }
 
     fun copyStreamLink(item: PikPakDriveItem) {

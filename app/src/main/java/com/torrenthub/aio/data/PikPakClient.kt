@@ -4,6 +4,7 @@ import com.torrenthub.aio.model.PikPakCredentials
 import com.torrenthub.aio.model.PikPakDriveItem
 import com.torrenthub.aio.model.PikPakFolder
 import com.torrenthub.aio.model.PikPakTaskInfo
+import com.torrenthub.aio.model.StreamQuality
 import com.torrenthub.aio.network.HttpClient
 import com.torrenthub.aio.network.HttpStatusException
 import com.torrenthub.aio.util.Formatters
@@ -595,8 +596,48 @@ object PikPakClient {
     data class FileDirectLinks(
         val streamUrl: String,
         val downloadUrl: String,
-        val updatedCreds: PikPakCredentials? = null
+        val updatedCreds: PikPakCredentials? = null,
+        val qualities: List<StreamQuality> = emptyList(),
+        val parentId: String = ""
     )
+
+    /** File asli di urutan pertama, lalu hasil transcode dari resolusi tertinggi. */
+    private fun parseStreamQualities(root: JSONObject, downloadUrl: String): List<StreamQuality> {
+        var originUrl = ""
+        var originHeight = 0
+        val transcodes = mutableListOf<StreamQuality>()
+        val medias = root.optJSONArray("medias")
+        if (medias != null) {
+            for (i in 0 until medias.length()) {
+                val m = medias.optJSONObject(i) ?: continue
+                val url = m.optJSONObject("link")?.optString("url").orEmpty()
+                if (!url.startsWith("http")) continue
+                val height = m.optJSONObject("video")?.optInt("height", 0) ?: 0
+                if (m.optBoolean("is_origin", false)) {
+                    if (originUrl.isBlank()) {
+                        originUrl = url
+                        originHeight = height
+                    }
+                    continue
+                }
+                val label = m.optString("resolution_name")
+                    .ifBlank { if (height > 0) "${height}p" else m.optString("media_name") }
+                    .ifBlank { "Stream ${i + 1}" }
+                transcodes.add(StreamQuality(label = label, url = url, height = height))
+            }
+        }
+        val original = originUrl.ifBlank { downloadUrl }
+        val out = mutableListOf<StreamQuality>()
+        if (original.isNotBlank()) {
+            out.add(StreamQuality(label = "Original", url = original, height = originHeight, isOriginal = true))
+        }
+        out.addAll(
+            transcodes.sortedByDescending { it.height }
+                .distinctBy { it.label.lowercase(Locale.ROOT) }
+                .filter { it.url != original }
+        )
+        return out
+    }
 
     suspend fun fetchFileLinks(fileId: String, creds: PikPakCredentials): FileDirectLinks {
         val url = "${creds.apiOrigin}/drive/v1/files/${Formatters.urlEncode(fileId)}?usage=FETCH"
@@ -661,7 +702,9 @@ object PikPakClient {
         return FileDirectLinks(
             streamUrl = streamUrl,
             downloadUrl = downloadUrl.ifBlank { streamUrl },
-            updatedCreds = if (activeCreds != creds) activeCreds else null
+            updatedCreds = if (activeCreds != creds) activeCreds else null,
+            qualities = parseStreamQualities(root, downloadUrl),
+            parentId = root.optString("parent_id")
         )
     }
 

@@ -38,7 +38,7 @@ Tidak ada tes otomatis; verifikasi = kompilasi + uji manual di perangkat.
 | `gradle.properties` | `-Xmx2560m`, AndroidX, `nonTransitiveRClass` |
 | Repositori | google, mirror Maven Central (googleapis), mavenCentral |
 
-Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-compose 1.9.3, lifecycle 2.8.7, DataStore Preferences 1.1.1, coroutines 1.9.0, OkHttp 4.12.0 (+ dnsoverhttps), Jsoup 1.18.1, Coil 2.7.0, androidx.webkit 1.12.1.
+Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-compose 1.9.3, lifecycle 2.8.7, DataStore Preferences 1.1.1, coroutines 1.9.0, OkHttp 4.12.0 (+ dnsoverhttps), Media3 1.4.1 (exoplayer, hls, datasource-okhttp, ui), Jsoup 1.18.1, Coil 2.7.0, androidx.webkit 1.12.1.
 
 ## Struktur package (`app/src/main/java/com/torrenthub/aio`)
 
@@ -69,6 +69,8 @@ Dependensi utama: Compose BOM 2024.10.01 (Material 3, icons-extended), activity-
 | 3 | 1 | `SubtitleScreen` | `SubtitleScreen.kt` |
 | 4 | 2 | `GeminiScreen` | `GeminiScreen.kt` |
 | 5 | 3 | `PikPakScreen` (akun, tugas cloud) + `PikPakFileBrowser` (browser My Drive) | `PikPakScreen.kt`, `PikPakFileBrowser.kt` |
+
+Pemutar video internal (Media3) adalah overlay layar penuh: `PlayerScreen.kt` (video, gestur, kontrol), `PlayerSheets.kt` (kualitas, pengaturan, subtitle), `PlayerSession.kt` (ExoPlayer dan state, disimpan di `AppViewModel.playerSession`); dibuka lewat `vm.openPlayer(item)`. Parser cue di `util/SubtitleCues.kt`. `MainActivity` menangani rotasi sendiri (`configChanges`).
 
 Overlay: `AppLockScreen`, `SettingsDialog`, `DownloadManagerDialog`, `SubtitleEditorDialog`. Tema di `AppTheme.kt`.
 

@@ -60,32 +60,90 @@ object SubtitleTools {
             return String(bytes, Charsets.UTF_8).removePrefix("\uFEFF") to SubtitleCharset.UTF8
         }
 
-        // Legacy non-UTF8 subtitle fallback candidates
-        val candidates = listOf(
-            SubtitleCharset.GB18030,
-            SubtitleCharset.SHIFT_JIS,
-            SubtitleCharset.EUC_KR,
-            SubtitleCharset.BIG5,
-            SubtitleCharset.WIN1252
-        )
-        for (cand in candidates) {
-            try {
-                val cs = Charset.forName(cand.charsetName)
-                if (isStrictValidCharset(bytes, cs)) {
-                    val decoded = String(bytes, cs)
-                    if (decoded.count { it == '\uFFFD' || it == '\u0000' } == 0) {
-                        return decoded to cand
-                    }
-                }
-            } catch (_: Exception) {}
-        }
+        // File UTF-8 yang hanya rusak di beberapa byte tetap dibaca sebagai UTF-8.
+        val lenientUtf8 = String(bytes, Charsets.UTF_8)
+        val broken = lenientUtf8.count { it == '\uFFFD' }
+        val intact = lenientUtf8.count { it.code >= 0x80 && it != '\uFFFD' }
+        if (intact >= 8 && broken * 10 <= intact) return lenientUtf8 to SubtitleCharset.UTF8
 
-        val fallback = try {
-            String(bytes, Charset.forName("GB18030"))
-        } catch (_: Exception) {
-            String(bytes, Charsets.UTF_8)
+        // Encoding lama: decode semua kandidat lalu pilih yang hasilnya paling masuk akal.
+        // Cek "valid ketat" saja tidak cukup karena GB18030 menerima hampir semua byte.
+        var best: Pair<String, SubtitleCharset>? = null
+        var bestScore = Double.NEGATIVE_INFINITY
+        for ((candidate, charsetNames) in LEGACY_CANDIDATES) {
+            val charset = charsetNames.firstNotNullOfOrNull { runCatching { Charset.forName(it) }.getOrNull() }
+                ?: continue
+            val text = String(bytes, charset)
+            val score = if (candidate == SubtitleCharset.WIN1252) scoreLatinDecode(text) else scoreCjkDecode(text)
+            if (score > bestScore) {
+                bestScore = score
+                best = text to candidate
+            }
         }
-        return fallback.removePrefix("\uFEFF") to SubtitleCharset.GB18030
+        return best ?: (lenientUtf8 to SubtitleCharset.UTF8)
+    }
+
+    /* ---- Auto-deteksi encoding, diport dari pikpak-aio.user.js (decodeSubtitleBuffer) ---- */
+
+    // Nama pertama yang tersedia dipakai; superset Windows didahulukan seperti TextDecoder di browser.
+    private val LEGACY_CANDIDATES = listOf(
+        SubtitleCharset.GB18030 to listOf("GB18030"),
+        SubtitleCharset.BIG5 to listOf("Big5"),
+        SubtitleCharset.SHIFT_JIS to listOf("windows-31j", "Shift_JIS"),
+        SubtitleCharset.EUC_KR to listOf("x-windows-949", "EUC-KR"),
+        SubtitleCharset.WIN1252 to listOf("windows-1252")
+    )
+
+    // Karakter yang sangat sering muncul; membedakan hasil decode yang benar dari yang acak.
+    private val COMMON_CJK: Set<Char> = (
+        "\u7684\u4E00\u662F\u4E0D\u4E86\u5728\u4EBA\u6709\u6211\u4ED6\u8FD9\u9019\u4E2A\u500B\u4F60\u4EEC\u5011\u4E2D\u6765\u4F86\u4E0A\u5927\u4E3A\u70BA\u548C\u56FD\u570B\u5230\u4EE5\u8BF4\u8AAA\u65F6\u6642\u8981\u5C31\u51FA\u4F1A\u6703\u53EF\u4E5F\u5BF9\u5C0D\u751F\u80FD\u90A3\u5F97\u7740\u4E0B\u8FC7\u904E" +
+            "\u540E\u5F8C\u91CC\u88E1\u4E48\u9EBC\u4EC0\u5417\u55CE\u5462\u5427\u554A\u597D\u6CA1\u6C92\u5F88\u770B\u60F3\u77E5\u9053\u8FD8\u9084\u6837\u6A23\u73B0\u73FE" +
+            "\uC774\uB2E4\uB294\uC5D0\uC758\uAC00\uACE0\uD558\uC9C0\uD55C\uADF8\uC744\uB9AC\uB098\uAE30\uC544\uC11C\uC694\uC5B4\uC740\uB3C4\uB85C\uC790\uAC8C\uB2C8\uD574\uC0AC\uC788\uC218\uB300\uC2DC\uB77C\uC778\uAC83\uC5EC\uB4E4\uB0B4\uB108\uAC70\uB124\uC57C\uC548\uB9D0\uC815\uBCF4\uC77C\uBB34\uC8FC\uC138"
+        ).toSet()
+
+    private fun scoreCjkDecode(text: String): Double {
+        var sum = 0.0
+        var count = 0
+        for (ch in text) {
+            val c = ch.code
+            if (c < 0x80) continue
+            count++
+            sum += when {
+                c == 0xFFFD -> -2.0
+                ch in COMMON_CJK || c in 0x3040..0x30FF -> 1.0
+                c in 0x3000..0x303F || c in 0xFF01..0xFF5E || c in 0x2010..0x2027 -> 0.6
+                c in 0x4E00..0x9FFF || c in 0xAC00..0xD7A3 || c in 0x3130..0x318F -> 0.3
+                c in 0xFF61..0xFF9F -> -0.5 // katakana setengah lebar: ciri salah decode
+                else -> -0.7
+            }
+        }
+        return if (count > 0) sum / count else 0.0
+    }
+
+    private val ACCENTED_RE = Regex("[\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u00FF\u0160\u0161\u0152\u0153\u017D\u017E\u0178]")
+    private const val LATIN_PUNCT = "\u2018\u2019\u201C\u201D\u2013\u2014\u2026\u2022\u00AB\u00BB\u00BF\u00A1\u00B0\u20AC\u00A3\u00A0\u266A"
+
+    private fun scoreLatinDecode(text: String): Double {
+        fun accented(ch: Char?) = ch != null && ACCENTED_RE.matches(ch.toString())
+        fun asciiLetter(ch: Char?) = ch != null && (ch in 'A'..'Z' || ch in 'a'..'z')
+        var sum = 0.0
+        var count = 0
+        for (i in text.indices) {
+            val ch = text[i]
+            if (ch.code < 0x80) continue
+            count++
+            sum += if (accented(ch)) {
+                val prev = text.getOrNull(i - 1)
+                val next = text.getOrNull(i + 1)
+                // Teks Latin asli jarang punya huruf beraksen berderet; byte CJK yang salah baca selalu berderet.
+                when {
+                    accented(prev) || accented(next) -> -0.5
+                    asciiLetter(prev) || asciiLetter(next) -> 1.0
+                    else -> 0.3
+                }
+            } else if (ch in LATIN_PUNCT) 0.6 else -1.0
+        }
+        return if (count > 0) sum / count else 0.0
     }
 
     fun decodeWithCharset(bytes: ByteArray, mode: SubtitleCharset): String {

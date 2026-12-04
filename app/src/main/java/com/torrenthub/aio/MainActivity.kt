@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -44,6 +45,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,7 +68,6 @@ import com.torrenthub.aio.data.SettingsRepository
 import com.torrenthub.aio.network.HttpClient
 import com.torrenthub.aio.ui.*
 import com.torrenthub.aio.util.AppSecurityHelper
-import com.torrenthub.aio.util.ExternalPlayerHelper
 import com.torrenthub.aio.util.LocaleHelper
 import com.torrenthub.aio.util.NotificationHelper
 import androidx.lifecycle.ViewModelProvider
@@ -173,8 +174,14 @@ class MainActivity : ComponentActivity() {
             val localizedContext = remember(activity, vm.appLanguage) {
                 LocaleHelper.wrapActivityContext(activity, vm.appLanguage.code)
             }
-            val localizedConfig = remember(localizedContext, vm.appLanguage) {
-                Configuration(localizedContext.resources.configuration)
+            // Rotasi tidak membuat ulang Activity, jadi konfigurasi harus ikut diperbarui
+            val systemConfig = LocalConfiguration.current
+            val localizedConfig = remember(systemConfig, vm.appLanguage) {
+                Configuration(systemConfig).apply {
+                    val locale = LocaleHelper.localeForCode(vm.appLanguage.code)
+                    setLocales(LocaleList(locale))
+                    setLayoutDirection(locale)
+                }
             }
 
             CompositionLocalProvider(
@@ -319,17 +326,6 @@ fun MainAppShell(
         }
     }
 
-    LaunchedEffect(context) {
-        vm.videoPlayFlow.collect { ev ->
-            ExternalPlayerHelper.openVideoWithChooser(
-                context = context,
-                streamUrl = ev.streamUrl,
-                videoTitle = ev.videoTitle,
-                vm = vm
-            )
-        }
-    }
-
     // Two-way sync: programmatic tab switches -> Pager
     LaunchedEffect(vm.currentTab) {
         val targetPage = tabToPage(vm.currentTab)
@@ -362,7 +358,7 @@ fun MainAppShell(
     }
 
     // Fallback Back handler
-    BackHandler(enabled = vm.currentTab != 0) {
+    BackHandler(enabled = vm.currentTab != 0 && vm.playerSession == null) {
         vm.currentTab = 0
     }
 
@@ -544,5 +540,10 @@ fun MainAppShell(
             vm = vm,
             onDismiss = { vm.showDownloadManagerDialog = false }
         )
+    }
+
+    // Pemutar menutupi seluruh shell; shell tetap tersusun agar posisi tab dan Browser tidak hilang
+    vm.playerSession?.let { session ->
+        key(session) { PlayerScreen(vm = vm, session = session) }
     }
 }

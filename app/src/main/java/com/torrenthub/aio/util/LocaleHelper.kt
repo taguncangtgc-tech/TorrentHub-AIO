@@ -18,7 +18,10 @@ object LocaleHelper {
     fun wrapContext(baseContext: Context, langCode: String): Context {
         val locale = localeForCode(langCode)
         Locale.setDefault(locale)
-        val config = Configuration(baseContext.resources.configuration)
+        // Hanya locale yang ditimpa; menyalin seluruh konfigurasi akan membekukan orientasi lama
+        // pada Activity yang menangani rotasi sendiri. fontScale 0 = ikuti sistem.
+        val config = Configuration()
+        config.fontScale = 0f
         config.setLocales(LocaleList(locale))
         config.setLayoutDirection(locale)
         return baseContext.createConfigurationContext(config)

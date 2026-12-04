@@ -84,13 +84,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _toastFlow = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastFlow = _toastFlow.asSharedFlow()
 
-    data class VideoPlayEvent(
-        val streamUrl: String,
-        val videoTitle: String
-    )
+    /** Sesi pemutar video internal; null bila pemutar tertutup. */
+    var playerSession by mutableStateOf<PlayerSession?>(null)
+        private set
 
-    private val _videoPlayFlow = MutableSharedFlow<VideoPlayEvent>(extraBufferCapacity = 4)
-    val videoPlayFlow = _videoPlayFlow.asSharedFlow()
+    fun openPlayer(item: PikPakDriveItem) {
+        playerSession?.release()
+        playerSession = PlayerSession(this, getApplication(), item.id, item.name)
+    }
+
+    fun closePlayer() {
+        playerSession?.release()
+        playerSession = null
+    }
 
     var quickStreamState by mutableStateOf<QuickStreamState?>(null)
         private set
@@ -767,6 +773,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Ganti sumber dari pemutar tanpa memicu pencarian ulang di tab Subtitle. */
+    fun updatePlayerSubtitleProvider(provider: SubtitleProvider) {
+        subtitleProvider = provider
+        settings.setSubtitleProvider(provider)
+    }
+
     fun updateAutoPairEnabled(enabled: Boolean) {
         autoPairSubtitleVideo = enabled
         settings.setAutoPairSubtitleVideo(enabled)
@@ -1196,26 +1208,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun startGeminiTranslation(limitLines: Int = 0) {
+    /** Konfigurasi terjemahan dari pengaturan aktif; null bila API key penyedia belum diisi. */
+    fun buildTranslateConfig(taskMode: String): GeminiEngine.TranslateConfig? {
         val provider = translationProvider
         val geminiKeys = GeminiEngine.parseKeys(geminiKeysRaw)
-        val deeplKeys = GeminiEngine.parseKeys(deeplApiKey)
-        val openaiKeys = GeminiEngine.parseKeys(openaiApiKey)
+        val ready = when (provider) {
+            TranslationProvider.GOOGLE_FREE -> true
+            TranslationProvider.GEMINI -> geminiKeys.isNotEmpty()
+            TranslationProvider.DEEPL -> GeminiEngine.parseKeys(deeplApiKey).isNotEmpty() || deeplEndpoint.isNotBlank()
+            TranslationProvider.OPENAI -> GeminiEngine.parseKeys(openaiApiKey).isNotEmpty()
+        }
+        if (!ready) return null
+        return GeminiEngine.TranslateConfig(
+            provider = provider,
+            keys = geminiKeys,
+            model = geminiModel,
+            customEndpoint = when (provider) {
+                TranslationProvider.GOOGLE_FREE -> googleTranslateEndpoint
+                TranslationProvider.GEMINI -> geminiEndpoint
+                TranslationProvider.DEEPL -> deeplEndpoint
+                TranslationProvider.OPENAI -> openaiEndpoint
+            },
+            deeplKey = deeplApiKey,
+            deeplModel = deeplModel,
+            openaiKey = openaiApiKey,
+            openaiModel = openaiModel,
+            taskMode = taskMode,
+            targetLang = subtitleTargetLang.code,
+            notes = if (taskMode == "polish") geminiNotesPolish else geminiNotesTranslate,
+            glossary = geminiGlossary,
+            relaxSafety = geminiRelaxSafety,
+            includeAllLines = geminiIncludeAllLines,
+            useSlidingContext = geminiSlidingContext,
+            cleanAds = geminiCleanAds
+        )
+    }
 
-        when (provider) {
-            TranslationProvider.GOOGLE_FREE -> Unit
-            TranslationProvider.GEMINI -> if (geminiKeys.isEmpty()) {
-                emitToast(str(R.string.toast_enter_provider_api_key, translationProviderDisplayName(provider)))
-                return
-            }
-            TranslationProvider.DEEPL -> if (deeplKeys.isEmpty() && deeplEndpoint.isBlank()) {
-                emitToast(str(R.string.toast_enter_provider_api_key, translationProviderDisplayName(provider)))
-                return
-            }
-            TranslationProvider.OPENAI -> if (openaiKeys.isEmpty()) {
-                emitToast(str(R.string.toast_enter_provider_api_key, translationProviderDisplayName(provider)))
-                return
-            }
+    fun startGeminiTranslation(limitLines: Int = 0) {
+        val cfg = buildTranslateConfig(geminiTaskMode)
+        if (cfg == null) {
+            emitToast(str(R.string.toast_enter_provider_api_key, translationProviderDisplayName(translationProvider)))
+            return
         }
 
         if (geminiJobs.isEmpty()) {
@@ -1226,34 +1259,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         val appCtx = getApplication<Application>()
         val activeTargetCode = subtitleTargetLang.code
-        val activeEndpoint = when (provider) {
-            TranslationProvider.GOOGLE_FREE -> googleTranslateEndpoint
-            TranslationProvider.GEMINI -> geminiEndpoint
-            TranslationProvider.DEEPL -> deeplEndpoint
-            TranslationProvider.OPENAI -> openaiEndpoint
-        }
 
         viewModelScope.launch {
             isGeminiRunning = true
             geminiCancelRequested = false
-            val cfg = GeminiEngine.TranslateConfig(
-                provider = provider,
-                keys = geminiKeys,
-                model = geminiModel,
-                customEndpoint = activeEndpoint,
-                deeplKey = deeplApiKey,
-                deeplModel = deeplModel,
-                openaiKey = openaiApiKey,
-                openaiModel = openaiModel,
-                taskMode = geminiTaskMode,
-                targetLang = activeTargetCode,
-                notes = if (geminiTaskMode == "polish") geminiNotesPolish else geminiNotesTranslate,
-                glossary = geminiGlossary,
-                relaxSafety = geminiRelaxSafety,
-                includeAllLines = geminiIncludeAllLines,
-                useSlidingContext = geminiSlidingContext,
-                cleanAds = geminiCleanAds
-            )
 
             val targetIndices = if (limitLines > 0) listOf(0) else geminiJobs.indices.toList()
             var completedCount = 0
@@ -1432,7 +1441,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Simpan hanya field sesi, agar perubahan folder tujuan selama request berjalan tidak tertimpa. */
-    private fun applyPikPakSession(updated: PikPakCredentials) {
+    fun applyPikPakSession(updated: PikPakCredentials) {
         if (!pikpakCreds.isLoggedIn) return
         savePikPakCreds(
             pikpakCreds.copy(
@@ -1705,19 +1714,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun playQuickStreamCandidate(videoItem: PikPakDriveItem) {
-        val cur = quickStreamState ?: return
-        if (cur.busyVideoId != null) return
-        viewModelScope.launch {
-            quickStreamState = quickStreamState?.copy(busyVideoId = videoItem.id)
-            try {
-                val streamUrl = fetchPikPakStreamLinkSuspend(videoItem)
-                _videoPlayFlow.tryEmit(VideoPlayEvent(streamUrl = streamUrl, videoTitle = videoItem.name))
-            } catch (e: Exception) {
-                emitToast("❌ ${e.message}")
-            } finally {
-                quickStreamState = quickStreamState?.copy(busyVideoId = null)
-            }
-        }
+        if (quickStreamState == null) return
+        // Dialog Quick Stream punya jendela sendiri, jadi harus ditutup agar pemutar terlihat
+        dismissQuickStream()
+        openPlayer(videoItem)
     }
 
     private suspend fun pollAndResolveQuickStream(maxWaitSec: Int) {
@@ -1809,22 +1809,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
         if (mainVideos.size == 1) {
             val targetVideo = mainVideos.first()
-            quickStreamState = quickStreamState?.copy(stage = QuickStreamStage.LAUNCHING_PLAYER)
-            try {
-                val streamUrl = try {
-                    fetchPikPakStreamLinkSuspend(targetVideo)
-                } catch (_: Exception) {
-                    delay(1200L)
-                    fetchPikPakStreamLinkSuspend(targetVideo)
-                }
-                quickStreamState = null
-                _videoPlayFlow.tryEmit(VideoPlayEvent(streamUrl = streamUrl, videoTitle = targetVideo.name))
-            } catch (e: Exception) {
-                quickStreamState = quickStreamState?.copy(
-                    stage = QuickStreamStage.ERROR,
-                    errorMessage = e.message ?: "Failed to fetch stream URL"
-                )
-            }
+            quickStreamState = null
+            openPlayer(targetVideo)
         } else {
             quickStreamState = quickStreamState?.copy(
                 stage = QuickStreamStage.SELECT_VIDEO,
@@ -2741,6 +2727,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        closePlayer()
         if (autoClearOnExit) {
             settings.clearPersistedSearchAndBrowserHistory(blocking = false)
         }

@@ -8,9 +8,12 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Parcelable
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.torrenthub.aio.R
 import com.torrenthub.aio.ui.AppViewModel
+import java.io.File
 
 object ExternalPlayerHelper {
 
@@ -58,6 +61,71 @@ object ExternalPlayerHelper {
             val msg = vm.str(R.string.toast_no_magnet_player)
             Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
             vm.emitToast(msg)
+        }
+    }
+
+    private val SUBTITLE_AWARE_PLAYERS = listOf(
+        "com.mxtech.videoplayer.pro",
+        "com.mxtech.videoplayer.ad",
+        "is.xyz.mpv",
+        "org.videolan.vlc"
+    )
+
+    /**
+     * Membuka stream beserta subtitle di pemutar eksternal. Setiap pemutar membaca extra yang berbeda:
+     * MX Player dan mpv-android memakai "subs", VLC memakai "subtitles_location".
+     */
+    fun openVideoWithSubtitle(
+        context: Context,
+        streamUrl: String,
+        videoTitle: String,
+        subtitleFile: File?,
+        positionMs: Long,
+        vm: AppViewModel
+    ) {
+        val cleanUrl = streamUrl.trim()
+        if (cleanUrl.isEmpty()) return
+        val subUri = subtitleFile?.let {
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it)
+            }.getOrNull()
+        }
+        val playIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(cleanUrl), "video/*")
+            putExtra(Intent.EXTRA_TITLE, videoTitle)
+            putExtra("title", videoTitle)
+            // MX Player & mpv membaca Int, VLC membaca Long dengan kunci yang sama; Int dipahami keduanya.
+            putExtra("position", positionMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt())
+            if (subUri != null) {
+                putExtra("subs", arrayOf<Parcelable>(subUri))
+                putExtra("subs.name", arrayOf(subtitleFile.name))
+                putExtra("subs.enable", arrayOf<Parcelable>(subUri))
+                putExtra("subtitles_location", subUri.toString())
+                clipData = ClipData.newRawUri(subtitleFile.name, subUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        if (subUri != null) {
+            // URI yang hanya ada di extra tidak ikut diberi izin lewat flag Intent
+            SUBTITLE_AWARE_PLAYERS.forEach { pkg ->
+                runCatching { context.grantUriPermission(pkg, subUri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+        }
+        try {
+            if (context.packageManager.queryIntentActivities(playIntent, 0).isEmpty()) {
+                throw ActivityNotFoundException("No installed external video player found")
+            }
+            val chooser = Intent.createChooser(playIntent, vm.str(R.string.chooser_open_with_video))
+            val activity = context.findActivity()
+            if (activity != null) {
+                activity.startActivity(chooser)
+            } else {
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(chooser)
+            }
+        } catch (_: Exception) {
+            copyToClipboard(context, "PikPak Stream URL", cleanUrl)
+            Toast.makeText(context, vm.str(R.string.toast_pikpak_stream_copied_no_player), Toast.LENGTH_LONG).show()
         }
     }
 

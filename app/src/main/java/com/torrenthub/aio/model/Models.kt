@@ -171,6 +171,14 @@ data class PikPakDriveItem(
         get() = !isFolder && Regex("\\.(srt|vtt|ass|ssa)$", RegexOption.IGNORE_CASE).containsMatchIn(name)
 }
 
+/** Satu pilihan kualitas stream dari `medias` (atau file asli) sebuah video PikPak. */
+data class StreamQuality(
+    val label: String,
+    val url: String,
+    val height: Int = 0,
+    val isOriginal: Boolean = false
+)
+
 data class PikPakTaskInfo(
     val id: String,
     val name: String,
